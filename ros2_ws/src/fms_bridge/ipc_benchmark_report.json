@@ -1,0 +1,43 @@
+{
+  "status": "PASS",
+  "transport": "asyncio_loopback_tcp_length_prefixed_json",
+  "tcp_nodelay": true,
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python_version": "3.12.10",
+  "profiles": {
+    "act_20hz": {
+      "profile": "act_20hz",
+      "target_hz": 20.0,
+      "period_ms": 50.0,
+      "rounds": 600,
+      "avg_req_bytes": 431.8,
+      "avg_resp_bytes": 543.8,
+      "rtt_mean_ms": 0.2139,
+      "rtt_p50_ms": 0.2058,
+      "rtt_p95_ms": 0.2736,
+      "rtt_p99_ms": 0.332,
+      "rtt_max_ms": 0.5332,
+      "p99_target_ms": 5.0,
+      "act_budget_ms": 35.0,
+      "remaining_gpu_budget_ms": 34.668,
+      "passed": true
+    },
+    "safety_100hz": {
+      "profile": "safety_100hz",
+      "target_hz": 100.0,
+      "period_ms": 10.0,
+      "rounds": 1000,
+      "avg_req_bytes": 154.8,
+      "avg_resp_bytes": 167.9,
+      "rtt_mean_ms": 0.1444,
+      "rtt_p50_ms": 0.139,
+      "rtt_p95_ms": 0.1706,
+      "rtt_p99_ms": 0.2408,
+      "rtt_max_ms": 0.3393,
+      "p99_target_ms": 5.0,
+      "act_budget_ms": 35.0,
+      "remaining_gpu_budget_ms": 34.7592,
+      "passed": true
+    }
+  }
+}

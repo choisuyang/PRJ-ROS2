@@ -1,0 +1,14 @@
+# SetConveyorState.srv — Safety Plane (/conveyor/set_state)
+uint8 STATE_STOPPED=0
+uint8 STATE_RUNNING=1
+uint8 STATE_ESTOP=2
+uint8 STATE_FAULT=3
+
+uint8 target_state
+string order_id
+string requester
+---
+bool accepted
+uint8 current_state
+uint16 error_code
+string message

@@ -1,0 +1,9 @@
+# ResetEStop.srv — Safety Plane (/safety/reset_estop, ISO 13850 explicit reset)
+string operator_id
+bool confirm_clear
+string reason
+---
+bool success
+bool estop_latched
+uint16 error_code
+string message

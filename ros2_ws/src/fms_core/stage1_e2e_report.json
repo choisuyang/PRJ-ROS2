@@ -1,0 +1,28 @@
+{
+  "status": "PASS",
+  "num_orders": 10,
+  "orders_completed": 10,
+  "orders_failed": 0,
+  "e2e_success_rate": 1.0,
+  "sim_time_sec": 308.45,
+  "ticks": 6169,
+  "collisions": 0,
+  "deadlocks": 0,
+  "illegal_transitions": 0,
+  "max_dock_lateral_err_m": 0.00439,
+  "max_dock_yaw_err_deg": 2.337,
+  "dock_tolerance_pass": true,
+  "mcap_bytes": 976607,
+  "mcap_sanity": {
+    "total_episodes": 10,
+    "sanity_passed": 10,
+    "promoted": 10,
+    "rejected": 0,
+    "total_frames": 716,
+    "max_skew_ms": 0.0001,
+    "max_drop_rate": 0.0,
+    "trace_1to1_order_episode_ok": true,
+    "split_warnings": [],
+    "errors": []
+  }
+}

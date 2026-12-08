@@ -1,0 +1,186 @@
+{
+  "status": "PASS",
+  "generated_at": "2026-12-08T19:20:54+09:00",
+  "git_commit": "f3cf075",
+  "packing_eval_source": "fms_scenario",
+  "result_source": "fms_scenario",
+  "hotswap_and_hil": {
+    "passed": true,
+    "deferred_hotswap_verified": true,
+    "hil_frames_masked": 12,
+    "degraded_rule_failed_as_expected": true,
+    "degraded_act_completed": true,
+    "safety_violations": 0
+  },
+  "safety_100hz_and_async_ipc": {
+    "passed": true,
+    "safety_clamp_count": 16,
+    "safety_violations": 0,
+    "estop_0ms_freeze_ok": true,
+    "ipc_connected": true,
+    "ipc_backend": "pytorch_act_cvae_transformer",
+    "step_20hz_overhead_p95_ms": 0.824,
+    "ipc_infer_p95_ms": 13.494,
+    "timeout_failsafe_safe_pose_ok": true
+  },
+  "demo_30s_and_mcap": {
+    "passed": true,
+    "demo_30s_final": {
+      "active": false,
+      "phase": "COMPLETED",
+      "elapsed_sec": 30.0,
+      "duration_sec": 30.0,
+      "headline": "30s Showcase Complete: 2 Completed, 2 MCAP Promoted, 0 Collisions, 0 Safety Violations"
+    },
+    "phases_seen": [
+      "MULTI_FLEET_WHCA",
+      "ACT_20HZ_UNSTRUCTURED_PACK",
+      "HIL_AND_SAFETY_GUARD",
+      "PORTFOLIO_SUMMARY",
+      "COMPLETED"
+    ],
+    "orders_completed": 2,
+    "obb_collisions": 0,
+    "deadlocks_30s": 0,
+    "illegal_transitions": 0,
+    "safety_violations": 0,
+    "hil_frames_masked": 15,
+    "act_chunk_tcp_seen": true,
+    "mcap_act_source_frames": 129,
+    "mcap_hil_source_frames": 15,
+    "mcap_sanity_passed": 2,
+    "mcap_total_episodes": 2,
+    "mcap_promoted": 2,
+    "mcap_rejected": 0,
+    "split_warnings": []
+  },
+  "latency_spike_failsafe": {
+    "spike_35_80ms": {
+      "passed": true,
+      "injected": [
+        {
+          "step_idx": 18,
+          "kind": "delay",
+          "delay_ms": 40.0
+        },
+        {
+          "step_idx": 30,
+          "kind": "delay",
+          "delay_ms": 60.0
+        },
+        {
+          "step_idx": 44,
+          "kind": "delay",
+          "delay_ms": 80.0
+        },
+        {
+          "step_idx": 45,
+          "kind": "delay",
+          "delay_ms": 75.0
+        },
+        {
+          "step_idx": 60,
+          "kind": "delay",
+          "delay_ms": 45.0
+        }
+      ],
+      "observed_max_infer_latency_ms": 81.702,
+      "client_timeout_count": 0,
+      "control_loop_blocking_events": 0,
+      "heartbeat_blocking_events": 0,
+      "step_call_max_ms": 12.265,
+      "tick_work_max_ms": 12.56,
+      "heartbeat_max_gap_ms": 65.865,
+      "failsafe_ticks": 0,
+      "first_failsafe_step": null,
+      "fallback_ticks_without_failsafe": 0,
+      "failsafe_targets_all_safe_pose": true,
+      "final_policy_version": "act_dr_finetune_dagger_v1",
+      "final_home_err_rad": 0.0,
+      "max_joint_vel_rad_s": 2.5,
+      "max_joint_acc_rad_s2": 35.0,
+      "min_z_tcp_m": 0.22,
+      "boundary_stop_substeps": 0,
+      "safety_violations": 0
+    },
+    "timeout_gt_100ms": {
+      "passed": true,
+      "injected": [
+        {
+          "step_idx": 26,
+          "kind": "delay",
+          "delay_ms": 1000.0
+        }
+      ],
+      "observed_max_infer_latency_ms": 34.162,
+      "client_timeout_count": 9,
+      "control_loop_blocking_events": 0,
+      "heartbeat_blocking_events": 0,
+      "step_call_max_ms": 1.56,
+      "tick_work_max_ms": 2.915,
+      "heartbeat_max_gap_ms": 63.79,
+      "failsafe_ticks": 15,
+      "first_failsafe_step": 35,
+      "fallback_ticks_without_failsafe": 0,
+      "failsafe_targets_all_safe_pose": true,
+      "final_policy_version": "act_dr_finetune_dagger_v1",
+      "final_home_err_rad": 0.0,
+      "max_joint_vel_rad_s": 2.5,
+      "max_joint_acc_rad_s2": 35.0,
+      "min_z_tcp_m": 0.235,
+      "boundary_stop_substeps": 0,
+      "safety_violations": 0
+    },
+    "disconnect": {
+      "passed": true,
+      "injected": [
+        {
+          "step_idx": 26,
+          "kind": "disconnect"
+        }
+      ],
+      "observed_max_infer_latency_ms": 17.292,
+      "client_timeout_count": 39,
+      "control_loop_blocking_events": 0,
+      "heartbeat_blocking_events": 0,
+      "step_call_max_ms": 1.052,
+      "tick_work_max_ms": 3.103,
+      "heartbeat_max_gap_ms": 63.194,
+      "failsafe_ticks": 75,
+      "first_failsafe_step": 35,
+      "fallback_ticks_without_failsafe": 0,
+      "failsafe_targets_all_safe_pose": true,
+      "final_policy_version": "fallback",
+      "final_home_err_rad": 0.0,
+      "max_joint_vel_rad_s": 2.5,
+      "max_joint_acc_rad_s2": 35.0,
+      "min_z_tcp_m": 0.235,
+      "boundary_stop_substeps": 0,
+      "safety_violations": 0
+    },
+    "passed": true
+  },
+  "kpi_report_linkage": {
+    "passed": true,
+    "report_present": true,
+    "kpi_comparison": {
+      "status": "measured",
+      "result_source": "kpi_eval",
+      "report_source": "ai_pipeline/kpi_benchmark_report.json",
+      "measured_at": "2026-12-08T19:19:30+09:00",
+      "display_label": "MuJoCo KPI 실측 (kpi_eval)",
+      "unstructured_act_success_rate": 1.0,
+      "unstructured_rule_success_rate": 0.46,
+      "zero_shot_success_rate": 0.05,
+      "scratch_success_rate": 0.97,
+      "rule_recalibrated_success_rate": 1.0,
+      "dr_zero_shot_success_rate": 0.98,
+      "scratch_low_success_rate": 0.57,
+      "dr_finetune_low_success_rate": 1.0,
+      "dr_finetune_success_rate": 1.0,
+      "mean_infer_latency_ms": 15.83,
+      "p99_infer_latency_ms": 31.997,
+      "low_data_demos": 10
+    }
+  }
+}

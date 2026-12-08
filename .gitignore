@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Large training artifacts / local caches
+*.pt
+*.pth
+*.ckpt
+*.mp4
+*.mcap
+*.parquet
+outputs/
+wandb/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

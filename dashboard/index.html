@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PRJ-ROS2 3D 물류 관제</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header>
+    <h1>PRJ-ROS2 3D 물류 관제</h1>
+    <span id="mode-badge" class="badge preview">오프라인 프리뷰</span>
+    <span id="renderer-kind" class="muted"></span>
+    <button type="button" id="btn-demo30" class="hero">▶ 30초 포트폴리오 데모 (30s Demo)</button>
+    <div class="spacer"></div>
+    <button type="button" id="view-quarter">쿼터뷰</button>
+    <button type="button" id="view-top">탑뷰</button>
+    <select id="order-color" aria-label="주문 색상">
+      <option value="">색상 자동</option><option value="RED">RED</option><option value="BLUE">BLUE</option><option value="GREEN">GREEN</option>
+    </select>
+    <select id="pack-mode" aria-label="패킹 모드">
+      <option value="RULE" selected>RULE (기본)</option><option value="ACT">ACT (Physical AI)</option>
+    </select>
+    <button type="button" id="btn-order">주문 추가</button>
+    <button type="button" id="btn-order-batch">연속 발주 (×5 멀티플릿)</button>
+  </header>
+  <div id="estop-banner" role="alert" hidden></div>
+  <div id="demo-banner" role="status" hidden>
+    <strong id="demo-phase"></strong>
+    <progress id="demo-progress" max="1" value="0" aria-label="30초 데모 진행"></progress>
+    <span id="demo-time"></span>
+    <span id="demo-headline" class="muted"></span>
+  </div>
+  <main>
+    <section id="view" aria-label="3D 창고 뷰"></section>
+    <aside>
+      <section class="panel" id="act-panel">
+        <h2>Physical AI <small>LeRobot ACT · 20Hz · omx_pack</small></h2>
+        <p><span id="act-status" class="badge preview">act_telemetry 미수신</span> <span id="act-eval-source" class="badge preview">평가 출처 미수신</span></p>
+        <p id="act-policy" class="muted"></p>
+        <div class="seg" role="group" aria-label="패킹 스킬 핫스왑">
+          <button type="button" data-skill="RULE">RULE</button>
+          <button type="button" data-skill="TELEOP">TELEOP (HIL)</button>
+          <button type="button" data-skill="ACT">ACT</button>
+        </div>
+        <p id="act-pending" class="muted"></p>
+        <div class="row">
+          <select id="act-domain" aria-label="시뮬레이션 도메인">
+            <option value="clean_sim">clean_sim</option><option value="degraded_real_sim">degraded_real_sim</option>
+          </select>
+          <button type="button" id="btn-hil" aria-pressed="false">HIL 원격 개입 (is_human_intervention)</button>
+        </div>
+        <h3>추론 지연 / 35ms 예산</h3>
+        <div class="gauge"><b id="act-latency-bar"></b></div>
+        <p id="act-latency" class="muted">-</p>
+        <h3>Action Chunk 진행 <span id="act-chunk-text">-</span></h3>
+        <div id="act-chunk" class="chunk"></div>
+        <dl>
+          <dt>앙상블</dt><dd id="act-ensemble">-</dd>
+          <dt>100Hz 안전 래퍼</dt><dd id="act-safety">-</dd>
+          <dt>HIL 마스킹 프레임</dt><dd id="act-hil-frames">-</dd>
+          <dt>트레이 비정형 오차</dt><dd id="act-perturb">-</dd>
+        </dl>
+        <h3>Sim-to-Sim · 공식 비교군 9종 비정형(B+C) 성공률</h3>
+        <ul id="act-kpi-bars" class="bars"></ul>
+        <p id="act-kpi-scope" class="muted">ACT 의 Rule 대비 우위는 타깃 도메인 수동 재보정 없이 투입되는 조건(ACT DR Zero-shot vs 미보정 Rule)으로 한정한다. 재보정 Rule 대비 우위는 주장하지 않는다.</p>
+        <p id="act-kpi-source" class="muted"></p>
+      </section>
+      <section class="panel">
+        <h2>안전 평면 <small>하트비트 · 500ms Watchdog</small></h2>
+        <ul class="heartbeats">
+          <li><span id="hb-fms" class="led"></span><span>fms</span></li>
+          <li><span id="hb-conveyor" class="led"></span><span>conveyor</span></li>
+          <li><span id="hb-omx_pick" class="led"></span><span>omx_pick</span></li>
+          <li><span id="hb-omx_pack" class="led"></span><span>omx_pack</span></li>
+        </ul>
+        <button type="button" id="btn-estop">E-Stop 발동</button>
+        <form id="reset-form">
+          <input id="operator-id" value="op_console_1" placeholder="작업자 ID" aria-label="작업자 ID" autocomplete="off">
+          <label><input type="checkbox" id="confirm-clear"> 장애 제거·작업구역 안전 확인</label>
+          <button type="submit">명시적 Reset 확인</button>
+        </form>
+        <button type="button" id="btn-resume" hidden>운전 재개</button>
+        <h3>활성 장애</h3>
+        <ul id="fault-list" class="notes"></ul>
+        <h3>WAIT_CLEAR 차단</h3>
+        <ul id="block-list" class="notes"></ul>
+        <p class="muted">화면 버튼은 소프트웨어 정지이며 물리 E-Stop 을 대신하지 않습니다.</p>
+      </section>
+      <section class="panel">
+        <h2>멀티플릿 KPI · 안전 스코어보드</h2>
+        <div id="fleet-kpis" class="cards">
+          <div class="card"><span>완료 주문</span><b id="kpi-done">-</b></div>
+          <div class="card"><span>실패 주문</span><b id="kpi-failed">-</b></div>
+          <div class="card"><span>처리량 (Orders/min)</span><b id="kpi-throughput">-</b></div>
+          <div class="card"><span>연속 배차 (Chain Dispatch)</span><b id="kpi-chain">-</b></div>
+          <div class="card"><span>2D OBB 차체 충돌 (목표 0)</span><b id="kpi-collisions">-</b></div>
+          <div class="card"><span>최소 차체 간격</span><b id="kpi-clearance">-</b></div>
+          <div class="card"><span>30초+ 데드락 (목표 0)</span><b id="kpi-deadlocks">-</b></div>
+          <div class="card"><span>최근 장애 복구 MTTR</span><b id="kpi-mttr">-</b></div>
+          <div class="card"><span>최대 도킹 오차 (≤1.5cm)</span><b id="kpi-dock-cm">-</b></div>
+          <div class="card"><span>최대 각도 오차 (≤3°)</span><b id="kpi-dock-deg">-</b></div>
+        </div>
+      </section>
+      <section class="panel">
+        <h2>관제 평면 <small>1~5Hz</small></h2>
+        <table><thead><tr><th>로봇</th><th>상태</th><th>SOC</th><th>도킹 오차</th></tr></thead><tbody id="robot-rows"></tbody></table>
+        <table><thead><tr><th>주문</th><th>OrderState</th><th>로봇</th></tr></thead><tbody id="order-rows"></tbody></table>
+        <p id="kpi" class="muted"></p>
+        <table><thead><tr><th>팔</th><th>q1~q4 [rad]</th><th>폭</th><th>상태</th><th>출처</th></tr></thead><tbody id="arm-rows"></tbody></table>
+        <p id="conveyor-state" class="muted"></p>
+      </section>
+      <section class="panel">
+        <h2>학습 평면 <small>20Hz</small></h2>
+        <dl>
+          <dt>Episode</dt><dd id="episode-id">-</dd>
+          <dt>스킬 모드</dt><dd id="skill-mode">-</dd>
+          <dt>HIL 개입</dt><dd id="hil">-</dd>
+          <dt>Sanity 통과율</dt><dd id="sanity">-</dd>
+          <dt>카메라 드리프트</dt><dd id="drift">-</dd>
+        </dl>
+      </section>
+      <section class="panel"><h2>장애 · 엣지 케이스 주입</h2><div id="faults"></div></section>
+      <section class="panel"><h2>이벤트 로그</h2><ol id="log"></ol></section>
+    </aside>
+  </main>
+  <script src="js/telemetry_ws.js"></script>
+  <script src="js/kpi_data.js"></script>
+  <script src="js/act_panel.js"></script>
+  <script src="js/fault_panel.js"></script>
+  <script src="js/live_model.js"></script>
+  <script src="js/warehouse3d.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
