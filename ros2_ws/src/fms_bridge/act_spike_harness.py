@@ -290,9 +290,40 @@ def run_spike_scenario(schedule: dict[int, Any], *, ticks: int = 110, strict_ipc
 
 
 def run_all_spike_scenarios() -> dict[str, dict[str, Any]]:
-    """KPI 리포트용 3종: 35~80ms 스파이크, >100ms 정지 후 복구, 연결 단절."""
-    return {
-        "spike_35_80ms": run_spike_scenario(SPIKE_35_80MS_SCHEDULE, name="spike_35_80ms"),
-        "timeout_gt_100ms": run_spike_scenario(TIMEOUT_STALL_SCHEDULE, name="timeout_gt_100ms"),
-        "disconnect": run_spike_scenario(DISCONNECT_SCHEDULE, name="disconnect"),
-    }
+    """KPI 리포트용 3종: 35~80ms 스파이크, >100ms 정지 후 복구, 연결 단절. 각각 새 인터프리터에서 돈다."""
+    return {name: run_spike_scenario_isolated(name) for name in ("spike_35_80ms", "timeout_gt_100ms", "disconnect")}
+
+
+SCHEDULES = {"spike_35_80ms": SPIKE_35_80MS_SCHEDULE, "timeout_gt_100ms": TIMEOUT_STALL_SCHEDULE,
+             "disconnect": DISCONNECT_SCHEDULE}
+
+
+def run_spike_scenario_isolated(scenario: str, *, strict_ipc_only: bool = True) -> dict[str, Any]:
+    """시나리오를 새 인터프리터에서 돌린다. 벽시계 측정이라, 같은 프로세스에 남은 다른 스레드(테스트 스위트의
+    서버·브라우저 구동 스레드 등)가 GIL 을 나눠 쓰면 추론과 무관한 지연이 섞이기 때문이다."""
+    import json
+    import subprocess
+
+    command = [sys.executable, "-m", "fms_bridge.act_spike_harness", scenario]
+    if not strict_ipc_only:
+        command.append("--non-strict")
+    done = subprocess.run(command, cwd=_ROS2_SRC, capture_output=True, text=True, encoding="utf-8", timeout=120)
+    if done.returncode != 0:
+        raise RuntimeError(f"스파이크 시나리오 실행 실패: {done.stderr[-2000:]}")
+    return json.loads(done.stdout)
+
+
+def _main() -> None:
+    import argparse
+    import json
+
+    parser = argparse.ArgumentParser(description="ACT 지연 스파이크 주입 시나리오 1개를 실행해 JSON 으로 출력")
+    parser.add_argument("scenario", choices=sorted(SCHEDULES))
+    parser.add_argument("--non-strict", action="store_true")
+    args = parser.parse_args()
+    result = run_spike_scenario(SCHEDULES[args.scenario], strict_ipc_only=not args.non_strict, name=args.scenario)
+    sys.stdout.write(json.dumps(result, ensure_ascii=True))
+
+
+if __name__ == "__main__":
+    _main()

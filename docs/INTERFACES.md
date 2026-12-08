@@ -1,7 +1,7 @@
-# PRJ-ROS2 인터페이스·스키마 동결 명세서 (`INTERFACES.md`, v1.1)
+# PRJ-ROS2 인터페이스·스키마 동결 명세서 (`INTERFACES.md`, v1.2)
 
-> **문서 상태**: 0단계 Gate 2 P1 반영 동결본 (SSOT: `docs/PLAN.md` v2.1+, `docs/HARNESS.md` v2.0, `docs/DECISIONS.md` ADR-001~005)
-> **적용 타겟**: Ubuntu 22.04 LTS + ROS 2 Humble + Gazebo Harmonic (`ADR-005`), Python 3.12 실행 미러(`prj_ros2_interfaces_py`) 1:1 동기화
+> **문서 상태**: 0단계 코어 동결 및 3단계 §5.2~§6(`schema_version: "1.2"`) 확장 반영본 (SSOT: `docs/PLAN.md` v2.4, `docs/HARNESS.md` v2.0, `docs/DECISIONS.md` ADR-001~007)
+> **적용 타겟**: Ubuntu 22.04 LTS + ROS 2 Humble + Gazebo Harmonic (`ADR-005`/`ADR-006`), Python 3.12 실행 미러(`prj_ros2_interfaces_py`) 및 3단계 로컬 TCP ACT 추론 브리지 1:1 동기화
 > **변경 통제**: 0단계 동결 이후 토픽·서비스·액션·상태머신·WebSocket 스키마 변경 시 반드시 **Gate 0(`[AG] 기획봇`) 사전 승인**을 거쳐야 한다.
 
 ---
