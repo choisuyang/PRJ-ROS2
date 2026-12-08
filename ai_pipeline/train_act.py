@@ -1,10 +1,15 @@
-"""ACT 학습 (4종 체크포인트).
+"""ACT 학습 체크포인트.
 
   clean     : clean_sim 데모만 (증강 없음)           → act_clean_zeroshot.pt
   dr        : domain_randomized 사전학습             → act_dr_pretrain.pt
   scratch   : 타깃(degraded) 40 데모 밑바닥 학습     → act_target_scratch.pt
   finetune  : dr 사전학습 + 타깃 40 데모 파인튜닝    → act_dr_finetune.pt
   dagger    : finetune + 타깃 40 + HIL 20 (개입 가중) → act_dr_finetune_dagger.pt
+
+저데이터 비교(PLAN §6.3.2, N_low ∈ {5, 10, 20}; 표준 10). 타깃 데이터셋의 앞 N 개 데모를 두 단계가 똑같이 쓰고,
+데모 수 외의 하이퍼파라미터는 40 데모 단계와 같다.
+  scratch_low{N}  : 타깃 앞 N 데모 밑바닥 학습      → act_target_scratch_low{N}.pt
+  finetune_low{N} : dr 사전학습 + 같은 N 데모 파인튜닝 → act_dr_finetune_low{N}.pt
 """
 
 from __future__ import annotations
@@ -20,7 +25,7 @@ import torch
 
 from ai_pipeline.act_model import ACTPolicyNet, default_device, images_to_tensor, load_checkpoint, save_checkpoint
 from ai_pipeline.collect_demos import CHECKPOINTS, DATA_ROOT
-from ai_pipeline.dataset_pipeline import chunk_indices, concat, load_dataset
+from ai_pipeline.dataset_pipeline import chunk_indices, concat, load_dataset, take_episodes
 
 STAGES = {
     "clean":    {"data": ("clean",), "init": None, "iters": 30_000, "lr": 5e-4, "augment": False,
@@ -34,6 +39,11 @@ STAGES = {
     "dagger":   {"data": ("target", "dagger"), "init": "act_dr_finetune.pt", "iters": 4_000, "lr": 8e-5,
                  "augment": True, "out": "act_dr_finetune_dagger.pt"},
 }
+LOW_DATA_DEMOS = (5, 10, 20)
+STANDARD_LOW_DEMOS = 10
+for _n in LOW_DATA_DEMOS:
+    STAGES[f"scratch_low{_n}"] = {**STAGES["scratch"], "episodes": _n, "out": f"act_target_scratch_low{_n}.pt"}
+    STAGES[f"finetune_low{_n}"] = {**STAGES["finetune"], "episodes": _n, "out": f"act_dr_finetune_low{_n}.pt"}
 KL_WEIGHT = 10.0
 HIL_WEIGHT = 3.0          # 사람(전문가) 개입 프레임 라벨 가중
 PRE_HIL_WEIGHT = 0.2      # 개입 에피소드의 개입 전(실패로 향하던 정책) 라벨 가중
@@ -67,6 +77,8 @@ def train(stage: str, *, iters: int | None = None, batch: int = 192, seed: int =
     device = default_device()
     parts = [load_dataset(Path(data_root) / name) for name in cfg["data"]]
     data = parts[0] if len(parts) == 1 else concat(*parts)
+    if cfg.get("episodes"):
+        data = take_episodes(data, cfg["episodes"])
     weights = label_weights(data)
 
     if cfg["init"]:

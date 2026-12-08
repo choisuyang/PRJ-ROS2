@@ -541,6 +541,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
         act_server_addr=act_addr,
         default_pack_mode=args.pack_mode,
         sim_domain=args.sim_domain,
+        packing_eval_mode=args.packing_eval_mode,
     )
     gw = FMSWebGateway(
         sim=sim,
@@ -587,6 +588,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         choices=("clean_sim", "degraded_real_sim"),
         default="clean_sim",
         help="Initial packing domain (default: clean_sim)",
+    )
+    parser.add_argument(
+        "--packing-eval-mode",
+        choices=("fms_scenario", "mujoco_physics", "auto"),
+        default="fms_scenario",
+        help="Packing result evaluation source (default: fms_scenario)",
     )
     parser.add_argument(
         "--act-server",

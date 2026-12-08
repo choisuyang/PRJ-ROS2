@@ -48,12 +48,15 @@ OVERHEAD_POS = (0.0, 0.25, 0.60)
 OVERHEAD_FOVY = 34.0
 MAX_EPISODE_STEPS = 130
 
-# (dx, dy 반폭 [m], dyaw 반폭 [deg])
+# PLAN §6.3.1 / ADR-007 §4: 상호 배타적 3구간 사각 링(Disjoint Annular Box).
+# r_xy = max(|dx|, |dy|) 가 (inner, outer] 에 들고 |dyaw| <= yaw. A 만 inner 를 포함한다(0 <= r_xy <= 10mm).
+# 값: (r_xy 안쪽 반폭 [m] (제외), r_xy 바깥 반폭 [m] (포함), dyaw 반폭 [deg])
 BUCKETS = {
-    "A_1cm_5deg": (0.01, 5.0),
-    "B_3cm_10deg": (0.03, 10.0),
-    "C_4cm_15deg": (0.04, 15.0),
+    "A_1cm_5deg": (0.0, 0.010, 5.0),
+    "B_3cm_10deg": (0.010, 0.030, 10.0),
+    "C_4cm_15deg": (0.030, 0.040, 15.0),
 }
+UNSTRUCTURED_BUCKETS = ("B_3cm_10deg", "C_4cm_15deg")
 
 
 @dataclass
@@ -129,9 +132,38 @@ def sample_domain(domain: str, rng: np.random.Generator) -> DomainParams:
     raise ValueError(f"unknown domain: {domain!r}")
 
 
-def sample_perturbation(rng: np.random.Generator, half_m: float, yaw_deg: float) -> tuple[float, float, float]:
-    return (float(rng.uniform(-half_m, half_m)), float(rng.uniform(-half_m, half_m)),
-            float(math.radians(rng.uniform(-yaw_deg, yaw_deg))))
+def sample_perturbation(rng: np.random.Generator, half_m: float, yaw_deg: float,
+                        inner_half_m: float = 0.0) -> tuple[float, float, float]:
+    """[-half, +half]^2 균등 (dx, dy) 와 U(-yaw, +yaw) 회전.
+
+    inner_half_m > 0 이면 안쪽 정사각형 [-inner, +inner]^2 를 뺀 사각 링에서 균등하게 뽑는다(기각 샘플링이라
+    링 위 밀도가 균일하다). inner_half_m = 0 이면 난수 소비 순서가 기존과 같아 고정 시드 데이터가 재현된다.
+    """
+    while True:
+        dx, dy = float(rng.uniform(-half_m, half_m)), float(rng.uniform(-half_m, half_m))
+        if inner_half_m <= 0.0 or max(abs(dx), abs(dy)) > inner_half_m:
+            break
+    return dx, dy, float(math.radians(rng.uniform(-yaw_deg, yaw_deg)))
+
+
+def sample_bucket_perturbation(rng: np.random.Generator, bucket: str) -> tuple[float, float, float]:
+    """공식 버킷(BUCKETS)의 비중첩 사각 링에서 초기 외란 (dx [m], dy [m], dyaw [rad]) 을 뽑는다."""
+    inner, outer, yaw = BUCKETS[bucket]
+    return sample_perturbation(rng, outer, yaw, inner)
+
+
+def chebyshev_radius_mm(dx_m: float, dy_m: float) -> float:
+    """r_xy = max(|dx|, |dy|) [mm]."""
+    return max(abs(dx_m), abs(dy_m)) * 1000.0
+
+
+def bucket_of(dx_m: float, dy_m: float, dyaw_rad: float) -> str | None:
+    """외란이 속하는 r_xy 구간의 버킷. 어느 구간에도 없거나 그 구간의 yaw 한계를 넘으면 None."""
+    r = max(abs(dx_m), abs(dy_m))
+    for name, (inner, outer, yaw) in BUCKETS.items():
+        if (inner < r or inner == 0.0) and r <= outer:
+            return name if abs(math.degrees(dyaw_rad)) <= yaw else None
+    return None
 
 
 def build_mjcf(p: OMXParams | None = None) -> str:

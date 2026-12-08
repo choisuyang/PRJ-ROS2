@@ -81,6 +81,17 @@ def concat(*datasets: dict) -> dict:
     return out
 
 
+def take_episodes(data: dict, episodes: int) -> dict:
+    """앞에서부터 episodes 개 에피소드만 남긴다 (저데이터 비교: scratch/finetune 이 같은 데모를 쓴다)."""
+    if not 0 < episodes <= len(data["lengths"]):
+        raise ValueError(f"episodes 는 1..{len(data['lengths'])} 이어야 합니다: {episodes}")
+    frames = int(data["lengths"][:episodes].sum())
+    out = {k: data[k][:frames] for k in ("images", "state", "action", "intervention")}
+    out["lengths"] = data["lengths"][:episodes]
+    out["episode_end"] = np.repeat(np.cumsum(out["lengths"]) - 1, out["lengths"])
+    return out
+
+
 def chunk_indices(index: np.ndarray, episode_end: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """(B,) → 청크 인덱스 (B,K) 와 에피소드 끝 이후를 표시하는 is_pad (B,K)."""
     steps = index[:, None] + np.arange(CHUNK_SIZE)[None, :]

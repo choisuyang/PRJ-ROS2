@@ -164,7 +164,7 @@ class ACTRunner:
         self.ensembler.reset()
         self._open_loop: list[np.ndarray] = []
 
-    @torch.no_grad()
+    @torch.inference_mode()
     def predict_chunk(self, overhead: np.ndarray, wrist: np.ndarray, proprio: np.ndarray) -> np.ndarray:
         images = torch.from_numpy(np.stack([overhead, wrist])).unsqueeze(0).to(self.device)
         state = torch.from_numpy(np.asarray(proprio, dtype=np.float32)).unsqueeze(0).to(self.device)

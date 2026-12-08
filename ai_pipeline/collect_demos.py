@@ -21,7 +21,7 @@ import numpy as np
 from PIL import Image
 
 from ai_pipeline.mujoco_omx_pack_env import (
-    BUCKETS, CONTROL_DT, GRIPPER_HOLD_CMD_M, OMXPackEnv, sample_perturbation,
+    CONTROL_DT, GRIPPER_HOLD_CMD_M, OMXPackEnv, sample_perturbation,
 )
 from ai_pipeline.scripted_policies import ExpertPolicy
 from tools import mcap_to_lerobot as m2l
@@ -34,6 +34,8 @@ SEED_BASE = {"clean": 100_000, "dr": 200_000, "target": 300_000, "dagger": 400_0
 DOMAIN_OF = {"clean": "clean_sim", "dr": "domain_randomized",
              "target": "degraded_real_sim", "dagger": "degraded_real_sim"}
 ACTION_NOISE_RAD = 0.008  # DART: 실행에만 섞고 라벨은 전문가의 깨끗한 목표를 남긴다
+# HIL 수집 범위(±m, ±deg). 평가 범위(±4cm/±15°)에서는 finetune 정책에 개입 사유가 생기지 않아 더 넓힌다.
+DAGGER_PERTURBATION = (0.065, 25.0)
 
 
 def git_commit() -> str:
@@ -112,8 +114,7 @@ def run_expert_episode(env: OMXPackEnv, seed: int, *, xy_noise: float = 0.0, dar
 def run_hil_episode(env: OMXPackEnv, runner, seed: int):
     """DAgger-lite: 정책이 주행하다가 파지 직전 오차가 크거나 파지에 실패하면 전문가가 개입한다."""
     rng = np.random.default_rng(seed + 1)
-    half, yaw = BUCKETS["C_4cm_15deg"]
-    env.reset(seed=seed, perturbation=sample_perturbation(rng, half, yaw))
+    env.reset(seed=seed, perturbation=sample_perturbation(rng, *DAGGER_PERTURBATION))
     runner.reset()
     frames, expert, checked = [], None, False
     while not env.done:

@@ -13,6 +13,7 @@ Stage 2 Gate 2 concurrency & livelock hardened:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import json
 import math
 from pathlib import Path
@@ -84,6 +85,10 @@ DOCK_TIMEOUT_SEC = 15.0
 MAX_ARM_JOINT_VEL_RAD_S = 2.5
 MAX_ROBOT_ANG_VEL_RAD_S = 2.0
 SAFETY_INTERP_SUBSTEPS = 5  # 5 substeps per 20Hz (0.05s) tick = 100Hz safety interpolation
+ACT_PACK_MAX_STEPS = 130  # >= 120, aligned with MuJoCo MAX_EPISODE_STEPS (prevents early trajectory truncation)
+PACK_TRAY_DEFAULT_LOCAL_XY: tuple[float, float] = (0.0, 0.25)  # omx_pack base frame +Y tray axis
+PACK_EVAL_SOURCE_SCENARIO = "fms_scenario"
+PACK_EVAL_SOURCE_MUJOCO = "mujoco_physics"
 
 # Non-staging corridor holding cells (safe to wait for full bays without blocking any staging cell)
 CORRIDOR_HOLD_CELLS: tuple[str, ...] = ("CORR_1_1", "CORR_1_0", "CORR_1_2", "CORR_2_0", "CORR_2_1", "CORR_0_1", "CORR_0_0")
@@ -116,8 +121,9 @@ class _ArmRuntime:
     episode_id: str = ""
     carrying_object: bool = False
     needs_homing: bool = False
+    returning_to_safe_pose: bool = False
     act_step_idx: int = 0
-    act_obs_vector: list[float] = field(default_factory=lambda: [0.25, 0.0, 0.235, 0.0])
+    act_obs_vector: list[float] = field(default_factory=lambda: [0.0, 0.25, 0.235, 0.0])
     episode_had_hil: bool = False
     unstructured_rule_fail_expected: bool = False
 
@@ -125,7 +131,12 @@ class _ArmRuntime:
         return max(abs(qi - hi) for qi, hi in zip(self.q, SAFE_POSE_Q_RAD))
 
     def is_at_safe_pose(self) -> bool:
-        return (not self.busy) and (not self.needs_homing) and (self.max_home_err() <= SAFE_POSE_TOL_RAD)
+        return (
+            (not self.busy)
+            and (not self.needs_homing)
+            and (not self.returning_to_safe_pose)
+            and (self.max_home_err() <= SAFE_POSE_TOL_RAD)
+        )
 
     def compute_effort(self) -> list[float]:
         load = 0.22 if self.carrying_object else 0.0
@@ -208,6 +219,8 @@ class FMSSimulator:
         act_server_addr: Optional[tuple[str, int]] = None,
         default_pack_mode: str = "RULE",
         sim_domain: str = "clean_sim",
+        packing_eval_mode: str = PACK_EVAL_SOURCE_SCENARIO,
+        kpi_report_path: Optional[str | Path] = None,
     ) -> None:
         self.sim_time: float = 0.0
         self.wall_time: float = 0.0
@@ -227,7 +240,16 @@ class FMSSimulator:
         self.pending_skill_mode: Optional[str] = None
         self.sim_domain: str = "degraded_real_sim" if sim_domain == "degraded_real_sim" else "clean_sim"
         self.act_client = AsyncACTPolicyClient(server_addr=act_server_addr, kinematics=self.kin)
+        self.pick_interpolator = SafetyInterpolator100Hz(kinematics=self.kin)
         self.pack_interpolator = SafetyInterpolator100Hz(kinematics=self.kin)
+        self._mujoco_pack_env: Any = None
+        self.packing_eval_source: str = PACK_EVAL_SOURCE_SCENARIO
+        self._init_packing_eval_mode(packing_eval_mode)
+        self.last_pack_result: dict[str, Any] = {
+            "eval_source": self.packing_eval_source,
+            "success": None,
+            "detail": "",
+        }
         self.hil_intervention_active: bool = False
         self.hil_delta_xyz_m: list[float] = [0.0, 0.0, 0.0]
         self.hil_frames_masked: int = 0
@@ -246,14 +268,13 @@ class FMSSimulator:
         self._demo_30s_ticks: int = 0
         self._demo_30s_hil_done: bool = False
         self._demo_30s_hil_ticks_left: int = 0
+        self._kpi_report_path: Path = (
+            Path(kpi_report_path)
+            if kpi_report_path is not None
+            else (_REPO_ROOT / "ai_pipeline" / "kpi_benchmark_report.json")
+        )
         self._kpi_cache_mtime: float = -1.0
-        self._kpi_comparison_cache: dict[str, float] = {
-            "unstructured_act_success_rate": 0.90,
-            "unstructured_rule_success_rate": 0.433,
-            "zero_shot_success_rate": 0.567,
-            "scratch_success_rate": 0.633,
-            "mean_infer_latency_ms": 5.2,
-        }
+        self._kpi_comparison_cache: Optional[dict[str, Any]] = None
 
         if active_robots is not None:
             active_set = set(active_robots)
@@ -351,8 +372,37 @@ class FMSSimulator:
         self.conveyor_completed_while_robot_wait_clear: int = 0
         self._arbiter_cooldown_until: float = 0.0
 
+    def _init_packing_eval_mode(self, mode: str) -> None:
+        norm = str(mode or PACK_EVAL_SOURCE_SCENARIO).strip().lower()
+        if norm not in (PACK_EVAL_SOURCE_SCENARIO, PACK_EVAL_SOURCE_MUJOCO, "auto"):
+            norm = PACK_EVAL_SOURCE_SCENARIO
+        if norm == PACK_EVAL_SOURCE_SCENARIO:
+            self.packing_eval_source = PACK_EVAL_SOURCE_SCENARIO
+            self._mujoco_pack_env = None
+            return
+        try:
+            if str(_REPO_ROOT) not in sys.path:
+                sys.path.insert(0, str(_REPO_ROOT))
+            from ai_pipeline.mujoco_omx_pack_env import OMXPackEnv  # type: ignore
+
+            self._mujoco_pack_env = OMXPackEnv(self.sim_domain)
+            self.packing_eval_source = PACK_EVAL_SOURCE_MUJOCO
+        except Exception as exc:
+            self._mujoco_pack_env = None
+            if norm == PACK_EVAL_SOURCE_MUJOCO:
+                raise RuntimeError(
+                    f"packing_eval_mode='{PACK_EVAL_SOURCE_MUJOCO}' requested but MuJoCo env failed to load: {exc}"
+                ) from exc
+            self.packing_eval_source = PACK_EVAL_SOURCE_SCENARIO
+
     def close(self) -> None:
         self.act_client.close()
+        if self._mujoco_pack_env is not None:
+            try:
+                self._mujoco_pack_env.close()
+            except Exception:
+                pass
+            self._mujoco_pack_env = None
         if self.recorder is not None:
             self.recorder.close()
 
@@ -434,7 +484,7 @@ class FMSSimulator:
                 arm = self.arms[node]
                 home_err = arm.max_home_err()
                 safe_ok = arm.is_at_safe_pose()
-                skill_idle = (not arm.busy) and (not arm.needs_homing)
+                skill_idle = (not arm.busy) and (not arm.needs_homing) and (not arm.returning_to_safe_pose)
             else:
                 home_err = 0.0
                 safe_ok = True
@@ -463,6 +513,7 @@ class FMSSimulator:
                     )
                     self.rejected_episodes += 1
                 arm.busy = False
+                arm.returning_to_safe_pose = False
                 arm.waypoints.clear()
                 arm.wp_index = 0
                 arm.active_bay = ""
@@ -1039,31 +1090,99 @@ class FMSSimulator:
             pts.append([round(wx, 4), round(wy, 4), round(wz, 4)])
         return pts
 
-    def _load_kpi_comparison(self) -> dict[str, float]:
-        """Loads real Stage 3 KPI benchmark from `ai_pipeline/kpi_benchmark_report.json` if available."""
-        report_path = _REPO_ROOT / "ai_pipeline" / "kpi_benchmark_report.json"
+    def _unmeasured_kpi_comparison(self) -> dict[str, Any]:
+        return {
+            "status": "unmeasured",
+            "result_source": "unmeasured",
+            "report_source": None,
+            "measured_at": None,
+            "display_label": "미측정",
+            "unstructured_act_success_rate": None,
+            "unstructured_rule_success_rate": None,
+            "zero_shot_success_rate": None,
+            "scratch_success_rate": None,
+            "rule_recalibrated_success_rate": None,
+            "dr_zero_shot_success_rate": None,
+            "scratch_low_success_rate": None,
+            "dr_finetune_low_success_rate": None,
+            "dr_finetune_success_rate": None,
+            "low_data_demos": None,
+            "mean_infer_latency_ms": None,
+            "p99_infer_latency_ms": None,
+        }
+
+    def _format_report_source(self, report_path: Path) -> str:
         try:
-            if report_path.is_file():
-                mtime = report_path.stat().st_mtime
-                if mtime != self._kpi_cache_mtime:
-                    data = json.loads(report_path.read_text(encoding="utf-8"))
-                    if isinstance(data, dict):
-                        src = data.get("kpi_comparison") if isinstance(data.get("kpi_comparison"), dict) else data
-                        updated = dict(self._kpi_comparison_cache)
-                        for key in (
-                            "unstructured_act_success_rate",
-                            "unstructured_rule_success_rate",
-                            "zero_shot_success_rate",
-                            "scratch_success_rate",
-                            "mean_infer_latency_ms",
-                        ):
-                            val = src.get(key)
-                            if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val)):
-                                updated[key] = round(float(val), 4)
-                        self._kpi_comparison_cache = updated
-                        self._kpi_cache_mtime = mtime
+            return report_path.resolve().relative_to(_REPO_ROOT.resolve()).as_posix()
         except Exception:
-            pass
+            return report_path.name
+
+    def _load_kpi_comparison(self) -> dict[str, Any]:
+        """Loads real Stage 3 KPI benchmark from report JSON; returns unmeasured (None) when absent."""
+        report_path = self._kpi_report_path
+        if not report_path.is_file():
+            self._kpi_cache_mtime = -1.0
+            self._kpi_comparison_cache = None
+            return self._unmeasured_kpi_comparison()
+        try:
+            mtime = report_path.stat().st_mtime
+            if self._kpi_comparison_cache is None or mtime != self._kpi_cache_mtime:
+                data = json.loads(report_path.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    self._kpi_comparison_cache = None
+                    self._kpi_cache_mtime = -1.0
+                    return self._unmeasured_kpi_comparison()
+                src = data.get("kpi_comparison") if isinstance(data.get("kpi_comparison"), dict) else data
+                metrics: dict[str, Optional[float]] = {}
+                any_metric = False
+                for key in (
+                    "unstructured_act_success_rate",
+                    "unstructured_rule_success_rate",
+                    "zero_shot_success_rate",
+                    "scratch_success_rate",
+                    "rule_recalibrated_success_rate",
+                    "dr_zero_shot_success_rate",
+                    "scratch_low_success_rate",
+                    "dr_finetune_low_success_rate",
+                    "dr_finetune_success_rate",
+                    "mean_infer_latency_ms",
+                    "p99_infer_latency_ms",
+                ):
+                    val = src.get(key)
+                    if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val)):
+                        metrics[key] = round(float(val), 4)
+                        any_metric = True
+                    else:
+                        metrics[key] = None
+                if not any_metric:
+                    self._kpi_comparison_cache = None
+                    self._kpi_cache_mtime = -1.0
+                    return self._unmeasured_kpi_comparison()
+                raw_ts = data.get("generated_at") or data.get("measured_at") or src.get("generated_at") or src.get("measured_at")
+                if isinstance(raw_ts, str) and raw_ts.strip():
+                    measured_at = raw_ts.strip()
+                else:
+                    measured_at = datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat(timespec="seconds")
+                self._kpi_comparison_cache = {
+                    "status": "measured",
+                    "result_source": "kpi_eval",
+                    "report_source": self._format_report_source(report_path),
+                    "measured_at": measured_at,
+                    "display_label": "MuJoCo KPI 실측 (kpi_eval)",
+                    **metrics,
+                    "low_data_demos": (
+                        int(src["low_data_demos"])
+                        if isinstance(src.get("low_data_demos"), int) and not isinstance(src.get("low_data_demos"), bool)
+                        else None
+                    ),
+                }
+                self._kpi_cache_mtime = mtime
+        except Exception:
+            self._kpi_cache_mtime = -1.0
+            self._kpi_comparison_cache = None
+            return self._unmeasured_kpi_comparison()
+        if self._kpi_comparison_cache is None:
+            return self._unmeasured_kpi_comparison()
         return dict(self._kpi_comparison_cache)
 
     def _step_demo_30s(self, dt: float) -> None:
@@ -1209,11 +1328,24 @@ class FMSSimulator:
             and (math.hypot(pdx, pdy) > 0.025 or abs(pdyaw) > math.radians(10.0))
         )
         arm.busy = True
+        arm.returning_to_safe_pose = False
         arm.active_bay = "PACK_A"
         arm.active_robot_id = r.robot_id
         arm.active_order_id = om.order_id
         arm.mode = eff_mode
         arm.carrying_object = False
+
+        if self._mujoco_pack_env is not None:
+            if getattr(self._mujoco_pack_env, "domain", None) != self.sim_domain:
+                try:
+                    self._mujoco_pack_env.close()
+                except Exception:
+                    pass
+                from ai_pipeline.mujoco_omx_pack_env import OMXPackEnv  # type: ignore
+
+                self._mujoco_pack_env = OMXPackEnv(self.sim_domain)
+            ep_seed = int(self._order_seq * 100 + om.pack_attempt)
+            self._mujoco_pack_env.reset(seed=ep_seed, perturbation=(pdx, pdy, pdyaw))
 
         if eff_mode == "ACT":
             self.act_client.reset_episode()
@@ -1281,21 +1413,35 @@ class FMSSimulator:
         action_pos = [float(target_q[0]), float(target_q[1]), float(target_q[2]), float(target_q[3]), float(target_g)]
         return reached, action_pos
 
+    def _get_arm_interpolator(self, arm_name: str) -> SafetyInterpolator100Hz:
+        return self.pack_interpolator if arm_name == "omx_pack" else self.pick_interpolator
+
     def _step_arm_homing(self, arm: _ArmRuntime, dt: float) -> bool:
         if not arm.needs_homing:
             return False
-        if not arm.waypoints:
-            arm.waypoints = [(SAFE_POSE_Q_RAD, 0.056)]
-            arm.wp_index = 0
-        reached, _ = self._interpolate_arm_100hz(arm, dt)
-        if reached or arm.max_home_err() <= SAFE_POSE_TOL_RAD:
-            arm.q = list(SAFE_POSE_Q_RAD)
+        estop_now = bool(self.safety.estop_latched or self.safety.resume_required)
+        safe_target = [float(v) for v in SAFE_POSE_Q_RAD] + [0.056]
+        interp = self._get_arm_interpolator(arm.name).step_20hz_to_100hz(
+            cur_q=arm.q,
+            cur_q_vel=arm.q_vel,
+            cur_gripper_m=arm.gripper_m,
+            cur_gripper_vel=arm.gripper_vel,
+            target_action=safe_target,
+            dt_20hz=dt,
+            estop_active=estop_now,
+            enable_acc_limit=True,
+        )
+        arm.q = interp.q
+        arm.q_vel = interp.q_vel
+        arm.gripper_m = interp.gripper_m
+        arm.gripper_vel = interp.gripper_vel
+        if interp.reached or arm.max_home_err() <= SAFE_POSE_TOL_RAD:
             arm.q_vel = [0.0, 0.0, 0.0, 0.0]
-            arm.gripper_m = 0.056
             arm.gripper_vel = 0.0
             arm.waypoints.clear()
             arm.wp_index = 0
             arm.needs_homing = False
+            arm.returning_to_safe_pose = False
             self.safety.set_workspace_lock(arm.name, False)
             if arm.name == "omx_pick":
                 self.safety.set_workspace_lock("PICK_A", False)
@@ -1323,8 +1469,12 @@ class FMSSimulator:
                 arm.carrying_object = False
             arm.wp_index += 1
             if arm.wp_index >= len(arm.waypoints):
-                arm.q = list(SAFE_POSE_Q_RAD)
+                if arm.max_home_err() > SAFE_POSE_TOL_RAD:
+                    arm.waypoints = [(SAFE_POSE_Q_RAD, 0.056)]
+                    arm.wp_index = 0
+                    return
                 arm.q_vel = [0.0, 0.0, 0.0, 0.0]
+                arm.gripper_vel = 0.0
                 arm.busy = False
                 bay = arm.active_bay
                 rid = arm.active_robot_id
@@ -1352,7 +1502,7 @@ class FMSSimulator:
                     r.carrying_color = None
                     r.sm.carrying_order_id = ""
                     r.evict_timer = 0.0
-                    self._safe_transition_robot(r, RobotState.EVICTING, safe_pose_verified=True, error_code=ErrorCode.DOUBLE_FAIL_EVICTION)
+                    self._safe_transition_robot(r, RobotState.EVICTING, safe_pose_verified=arm.is_at_safe_pose(), error_code=ErrorCode.DOUBLE_FAIL_EVICTION)
                     return
 
                 r.carrying_color = om.item_color
@@ -1377,7 +1527,38 @@ class FMSSimulator:
         estop_now = bool(self.safety.estop_latched or self.safety.resume_required)
         episode_finished = False
 
-        if arm.mode == "ACT":
+        if arm.returning_to_safe_pose:
+            safe_target = [float(v) for v in SAFE_POSE_Q_RAD] + [0.056]
+            interp = self.pack_interpolator.step_20hz_to_100hz(
+                cur_q=arm.q,
+                cur_q_vel=arm.q_vel,
+                cur_gripper_m=arm.gripper_m,
+                cur_gripper_vel=arm.gripper_vel,
+                target_action=safe_target,
+                dt_20hz=dt,
+                estop_active=estop_now,
+                enable_acc_limit=True,
+            )
+            arm.q = interp.q
+            arm.q_vel = interp.q_vel
+            arm.gripper_m = interp.gripper_m
+            arm.gripper_vel = interp.gripper_vel
+            arm.step_count += 1
+            if self._mujoco_pack_env is not None and not self._mujoco_pack_env.done:
+                self._mujoco_pack_env.step([*arm.q, arm.gripper_m])
+            actual_source = "TELEOP" if hil_active else ("ACT" if arm.mode == "ACT" else "RULE")
+            if self.recorder is not None:
+                self.recorder.record_tick_20hz(
+                    joint_pos=[*arm.q, arm.gripper_m],
+                    joint_vel=[*arm.q_vel, arm.gripper_vel],
+                    joint_effort=arm.compute_effort(),
+                    action_pos=safe_target,
+                    source=actual_source,
+                    is_human_intervention=hil_active,
+                )
+            if interp.reached or arm.max_home_err() <= SAFE_POSE_TOL_RAD:
+                episode_finished = True
+        elif arm.mode == "ACT":
             obs = list(arm.act_obs_vector)
             if self.hil_intervention_active:
                 obs[0] = round(obs[0] + self.hil_delta_xyz_m[0], 5)
@@ -1414,6 +1595,9 @@ class FMSSimulator:
             arm.act_step_idx += 1
             arm.step_count += 1
 
+            if self._mujoco_pack_env is not None and not self._mujoco_pack_env.done:
+                self._mujoco_pack_env.step(action_pos)
+
             if arm.act_step_idx >= 18 and arm.gripper_m < 0.050:
                 arm.carrying_object = True
             elif arm.act_step_idx >= 48 and arm.gripper_m > 0.052:
@@ -1430,10 +1614,18 @@ class FMSSimulator:
                     is_human_intervention=hil_active,
                 )
 
-            if (out.episode_complete_hint and arm.max_home_err() <= SAFE_POSE_TOL_RAD + 0.02) or (
-                arm.act_step_idx >= 72 and arm.max_home_err() <= 0.08
-            ) or arm.act_step_idx >= 90:
-                episode_finished = True
+            act_done = (
+                (out.episode_complete_hint and arm.max_home_err() <= SAFE_POSE_TOL_RAD)
+                or (out.episode_complete_hint and arm.act_step_idx >= 68)
+                or (arm.act_step_idx >= 80 and (not arm.carrying_object) and arm.max_home_err() <= SAFE_POSE_TOL_RAD)
+                or (arm.act_step_idx >= ACT_PACK_MAX_STEPS)
+            )
+            if act_done:
+                if arm.max_home_err() <= SAFE_POSE_TOL_RAD:
+                    episode_finished = True
+                else:
+                    arm.returning_to_safe_pose = True
+                    return
         else:
             target_q, target_g = arm.waypoints[arm.wp_index]
             tgt_5d = [float(target_q[0]), float(target_q[1]), float(target_q[2]), float(target_q[3]), float(target_g)]
@@ -1455,6 +1647,9 @@ class FMSSimulator:
             action_pos = tgt_5d
             arm.step_count += 1
 
+            if self._mujoco_pack_env is not None and not self._mujoco_pack_env.done:
+                self._mujoco_pack_env.step(action_pos)
+
             actual_source = "TELEOP" if hil_active else "RULE"
             if self.recorder is not None:
                 self.recorder.record_tick_20hz(
@@ -1473,14 +1668,17 @@ class FMSSimulator:
                     arm.carrying_object = False
                 arm.wp_index += 1
                 if arm.wp_index >= len(arm.waypoints):
-                    episode_finished = True
+                    if arm.max_home_err() <= SAFE_POSE_TOL_RAD:
+                        episode_finished = True
+                    else:
+                        arm.returning_to_safe_pose = True
+                        return
 
         if episode_finished:
-            arm.q = list(SAFE_POSE_Q_RAD)
             arm.q_vel = [0.0, 0.0, 0.0, 0.0]
-            arm.gripper_m = 0.056
             arm.gripper_vel = 0.0
             arm.busy = False
+            arm.returning_to_safe_pose = False
             rid = arm.active_robot_id
             oid = arm.active_order_id
             arm.active_bay = ""
@@ -1488,7 +1686,7 @@ class FMSSimulator:
             arm.active_order_id = ""
             self.safety.set_workspace_lock("omx_pack", False)
             self.safety.set_workspace_lock("PACK_A", False)
-            self._active_chunk_preview = [list(SAFE_POSE_Q_RAD) + [0.056]]
+            self._active_chunk_preview = [list(arm.q) + [round(arm.gripper_m, 4)]]
             self._active_chunk_tcp_xyz = self._chunk_to_world_tcp_xyz(self._active_chunk_preview)
             # Atomic hot-swap right upon reaching SAFE_POSE!
             self._apply_pending_skill_mode_if_safe()
@@ -1496,12 +1694,47 @@ class FMSSimulator:
             r = self.robots[rid]
             om = self.orders[oid]
 
-            pack_failed = bool(self._fault_flags["pack_double_fail"] or arm.unstructured_rule_fail_expected)
+            if self.packing_eval_source == PACK_EVAL_SOURCE_MUJOCO and self._mujoco_pack_env is not None:
+                mj_ok = bool(self._mujoco_pack_env.success)
+                pack_failed = bool(self._fault_flags["pack_double_fail"] or (not mj_ok))
+                eval_detail = "mujoco_contact_success" if mj_ok else str(self._mujoco_pack_env.failure_mode())
+                end_success_source = "mujoco_contact_state"
+            else:
+                pack_failed = bool(self._fault_flags["pack_double_fail"] or arm.unstructured_rule_fail_expected)
+                eval_detail = (
+                    "fms_scenario_rule_unstructured_fail"
+                    if arm.unstructured_rule_fail_expected
+                    else ("fms_scenario_injected_fail" if self._fault_flags["pack_double_fail"] else "fms_scenario_ok")
+                )
+                end_success_source = "conveyor_entry_sensor"
+
+            self.last_pack_result = {
+                "eval_source": self.packing_eval_source,
+                "success": (not pack_failed),
+                "detail": eval_detail,
+            }
+
+            home_err = arm.max_home_err()
+            safe_ok = arm.is_at_safe_pose()
+            self._hb_seq["omx_pack"] += 1
+            self.safety.ingest_heartbeat(
+                SafetyHeartbeat(
+                    stamp=RosTime.from_sec(self.sim_time),
+                    node_name="omx_pack",
+                    seq=self._hb_seq["omx_pack"],
+                    healthy=True,
+                    safe_pose_verified=safe_ok,
+                    max_joint_home_err_rad=float(home_err),
+                    skill_idle=(not arm.busy) and (not arm.needs_homing) and (not arm.returning_to_safe_pose),
+                ),
+                now_sec=self.sim_time,
+            )
+
             if pack_failed:
                 if self.recorder is not None:
                     self.recorder.end_episode(
                         success=False,
-                        success_source="pack_grasp_failed",
+                        success_source="pack_grasp_failed" if self.packing_eval_source == PACK_EVAL_SOURCE_SCENARIO else "mujoco_contact_state",
                         abort=True,
                         error_code=int(ErrorCode.SKILL_EXECUTION_FAILED),
                     )
@@ -1514,26 +1747,12 @@ class FMSSimulator:
                 r.carrying_color = None
                 r.sm.carrying_order_id = ""
                 r.evict_timer = 0.0
-                self._safe_transition_robot(r, RobotState.EVICTING, safe_pose_verified=True, error_code=ErrorCode.DOUBLE_FAIL_EVICTION)
+                self._safe_transition_robot(r, RobotState.EVICTING, safe_pose_verified=safe_ok, error_code=ErrorCode.DOUBLE_FAIL_EVICTION)
                 return
 
             if self.recorder is not None:
-                self.recorder.end_episode(success=True, success_source="conveyor_entry_sensor", abort=False)
+                self.recorder.end_episode(success=True, success_source=end_success_source, abort=False)
             self.promoted_episodes += 1
-
-            self._hb_seq["omx_pack"] += 1
-            self.safety.ingest_heartbeat(
-                SafetyHeartbeat(
-                    stamp=RosTime.from_sec(self.sim_time),
-                    node_name="omx_pack",
-                    seq=self._hb_seq["omx_pack"],
-                    healthy=True,
-                    safe_pose_verified=True,
-                    max_joint_home_err_rad=0.0,
-                    skill_idle=True,
-                ),
-                now_sec=self.sim_time,
-            )
 
             self._safe_transition_order(om, OrderState.CONVEYOR_OUT)
             self.conveyor_entry_detected = True
@@ -2876,6 +3095,7 @@ class FMSSimulator:
             }
             if node in self.arms:
                 entry["safe_pose_verified"] = self.safety.is_arm_safe_pose(node, now)
+                entry["max_joint_home_err_rad"] = round(self.arms[node].max_home_err(), 6)
             heartbeats[node] = entry
 
         return {
@@ -2918,14 +3138,15 @@ class FMSSimulator:
                 "joint_positions": q_round,
                 "gripper_width_m": g_round,
                 "safe_pose_verified": safe_ok,
-                "skill_idle": (not arm.busy) and (not arm.needs_homing),
+                "max_joint_home_err_rad": round(arm.max_home_err(), 6),
+                "skill_idle": (not arm.busy) and (not arm.needs_homing) and (not arm.returning_to_safe_pose),
                 "active_mode": mode_eff,
                 "workspace_locked": self.safety.is_workspace_locked(name),
                 "q": q_round,
                 "gripper_m": g_round,
                 "safe_pose": safe_ok,
                 "mode": mode_eff,
-                "busy": arm.busy or arm.needs_homing,
+                "busy": arm.busy or arm.needs_homing or arm.returning_to_safe_pose,
             }
 
         pack_arm = self.arms["omx_pack"]
@@ -2998,6 +3219,7 @@ class FMSSimulator:
             "learning_state": {
                 "episode_id": pack_arm.episode_id if pack_arm.busy else "",
                 "skill_mode": arms_payload["omx_pack"]["active_mode"],
+                "packing_eval_source": self.packing_eval_source,
                 "is_human_intervention": hil_now,
                 "sanity_pass_rate": round(self.promoted_episodes / total_eps, 4) if total_eps else 1.0,
                 "promoted_episodes": self.promoted_episodes,
@@ -3018,6 +3240,7 @@ class FMSSimulator:
                 "collisions": self.obb_collisions,
                 "deadlocks": self.deadlocks_30s,
                 "avg_mttr_sec": avg_mttr,
+                "result_source": self.packing_eval_source,
             },
             "fleet_kpis": {
                 "completed_orders": self.orders_completed,
@@ -3035,9 +3258,16 @@ class FMSSimulator:
             "act_telemetry": {
                 "skill_mode": arms_payload["omx_pack"]["active_mode"],
                 "pending_skill_mode": self.pending_skill_mode,
-                "policy_version": self.act_client.policy_version,
+                "policy_version": (
+                    self._last_act_output.policy_version
+                    if (pack_arm.busy and pack_arm.mode == "ACT" and self._last_act_output is not None)
+                    else self.act_client.policy_version
+                ),
                 "model_backend": self.act_client.model_backend,
                 "sim_domain": self.sim_domain,
+                "packing_eval_source": self.packing_eval_source,
+                "result_source": self.packing_eval_source,
+                "last_pack_result": dict(self.last_pack_result),
                 "ipc_connected": self.act_client.ipc_connected,
                 "infer_latency_ms": round(self.act_client.last_infer_latency_ms, 3),
                 "infer_p95_ms": self.act_client.infer_p95_ms(),

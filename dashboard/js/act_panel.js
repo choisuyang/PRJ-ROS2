@@ -15,13 +15,19 @@
     PORTFOLIO_SUMMARY: "4/4 · 결과 요약",
     COMPLETED: "30초 데모 완료",
   };
+  // PLAN §6.3.2 공식 비교군 9종 (비정형 B+C 성공률). 두 Rule 베이스라인은 같은 지위로 맨 위에 둔다.
   const KPI_ROWS = [
-    ["unstructured_rule_success_rate", "Rule (IK)"],
-    ["zero_shot_success_rate", "ACT Zero-shot"],
-    ["scratch_success_rate", "ACT Scratch"],
-    ["unstructured_act_success_rate", "ACT DR+FT+DAgger"],
-    ["rule_recalibrated_success_rate", "Rule 재보정(40)"],
+    ["unstructured_rule_success_rate", "미보정 Rule (공칭 고정)"],
+    ["rule_recalibrated_success_rate", "재보정 Rule (오라클)"],
+    ["zero_shot_success_rate", "ACT Clean Zero-shot"],
+    ["dr_zero_shot_success_rate", "ACT DR Zero-shot (재보정 없음)"],
+    ["scratch_low_success_rate", "ACT Scratch (저데이터 N)"],
+    ["dr_finetune_low_success_rate", "ACT DR+FT (저데이터 N)"],
+    ["scratch_success_rate", "ACT Scratch (40)"],
+    ["dr_finetune_success_rate", "ACT DR+FT (40)"],
+    ["unstructured_act_success_rate", "ACT DR+FT+DAgger (Final)"],
   ];
+  const FINAL_KPI_KEY = "unstructured_act_success_rate";
 
   const $ = (id) => document.getElementById(id);
   const isNumber = (v) => typeof v === "number" && Number.isFinite(v);
@@ -51,7 +57,8 @@
         }
         return {
           skill_mode: hil ? "TELEOP" : state.mode, pending_skill_mode: null, policy_version: "preview_mock",
-          model_backend: "preview_mock", sim_domain: state.domain, ipc_connected: false, infer_latency_ms: null,
+          model_backend: "preview_mock", sim_domain: state.domain, packing_eval_source: "preview_mock",
+          result_source: "preview_mock", ipc_connected: false, infer_latency_ms: null,
           infer_p95_ms: null, latency_budget_ms: BUDGET_DEFAULT_MS, chunk_size: CHUNK_DEFAULT,
           chunk_step_index: chunk.length ? state.t % CHUNK_DEFAULT : 0, temporal_ensemble_k: 0.01,
           active_chunk_preview: chunk, active_chunk_tcp_xyz: [], safety_clamp_count: null, safety_violations: null,
@@ -89,12 +96,24 @@
       if (options.onDemoStart) options.onDemoStart();
     });
 
+    function evalSourceLabel(src, preview) {
+      if (preview || src === "preview_mock") return "프리뷰 모의 (preview_mock)";
+      if (src === "mujoco_physics") return "MuJoCo 접촉 물리 실측 (mujoco_physics)";
+      if (src === "kpi_eval") return "MuJoCo KPI 실측 (kpi_eval)";
+      if (src === "fms_scenario") return "FMS 시나리오 시뮬레이션 (fms_scenario)";
+      return "평가 출처 미수신";
+    }
+
     function renderKpi(live) {
-      const file = PRJ.kpiReport || null;
+      const serverUnmeasured = !!(live && live.status === "unmeasured");
+      const file = serverUnmeasured ? null : (PRJ.kpiReport || null);
+      const hasLiveData = !!(live && !serverUnmeasured && KPI_ROWS.some(([key]) => isNumber(live[key])));
       const rows = KPI_ROWS.map(([key, label]) => {
-        const server = live && isNumber(live[key]) ? live[key] : null;
-        const value = server !== null ? server : file && isNumber(file[key]) ? file[key] : null;
-        return { label, value };
+        const serverVal = live && !serverUnmeasured && isNumber(live[key]) ? live[key] : null;
+        const value = serverVal !== null ? serverVal : (!hasLiveData && file && isNumber(file[key]) ? file[key] : null);
+        const demos = live && !serverUnmeasured && isNumber(live.low_data_demos) ? live.low_data_demos
+          : (!hasLiveData && file && isNumber(file.low_data_demos) ? file.low_data_demos : null);
+        return { key, label: label.replace("저데이터 N", demos === null ? "저데이터" : "저데이터 " + demos), value };
       });
       const host = $("act-kpi-bars");
       if (host.children.length !== rows.length) {
@@ -108,11 +127,21 @@
         const node = host.children[i];
         node.children[0].textContent = row.label;
         node.children[1].firstChild.style.width = (row.value === null ? 0 : row.value * 100) + "%";
-        node.children[1].firstChild.classList.toggle("final", i === 3);
-        node.children[2].textContent = row.value === null ? "-" : (row.value * 100).toFixed(1) + "%";
+        node.children[1].firstChild.classList.toggle("final", row.key === FINAL_KPI_KEY);
+        node.children[2].textContent = row.value === null ? "미측정" : (row.value * 100).toFixed(1) + "%";
       });
-      text("act-kpi-source", (live ? "서버 kpi_comparison" : file ? "kpi_data.js (" + file.generated_at.slice(0, 10) + ")" : "측정값 없음")
-        + " · 비정형 ±3~4cm · MuJoCo 가상 실기");
+      if (serverUnmeasured) {
+        text("act-kpi-source", "미측정 · 실측 KPI 리포트 미로드 (status: unmeasured)");
+      } else if (hasLiveData) {
+        const src = live.report_source || "서버 kpi_comparison";
+        const ts = live.measured_at || "시각 미상";
+        text("act-kpi-source", "출처: " + src + " · 측정 시각: " + ts + " · MuJoCo KPI 실측 (kpi_eval)");
+      } else if (file) {
+        const ts = file.generated_at || "시각 미상";
+        text("act-kpi-source", "출처: dashboard/js/kpi_data.js · 측정 시각: " + ts + " · MuJoCo KPI 실측 (kpi_eval)");
+      } else {
+        text("act-kpi-source", "미측정");
+      }
     }
 
     function renderDemo(demo) {
@@ -139,6 +168,12 @@
         text("act-status", !act ? "act_telemetry 미수신" : preview ? "프리뷰 모의 (신경망 미사용)"
           : a.ipc_connected ? "PyTorch ACT 서버 연결" : "ACT 서버 미연결 (FMS 내장 폴백)");
         $("act-status").className = "badge " + (act && a.ipc_connected ? "live" : "preview");
+        const evalEl = $("act-eval-source");
+        if (evalEl) {
+          const evalSrc = a.packing_eval_source || a.result_source || "";
+          evalEl.textContent = !act ? "평가 출처 미수신" : evalSourceLabel(evalSrc, preview);
+          evalEl.className = "badge " + (evalSrc === "mujoco_physics" || evalSrc === "kpi_eval" ? "live" : "preview");
+        }
         text("act-policy", act ? a.policy_version + " · " + a.model_backend : "-");
         for (const button of document.querySelectorAll("[data-skill]")) {
           button.setAttribute("aria-pressed", String(a.skill_mode === button.dataset.skill));

@@ -112,8 +112,8 @@ class _InProcessACTChunkGenerator:
 
     def _build_dense_trajectory(self, obs_vector: Sequence[float]) -> list[list[float]]:
         """Builds a smooth 20Hz joint-space reference trajectory adapting to unstructured `obs_vector`."""
-        tx = float(obs_vector[0]) if len(obs_vector) >= 1 else 0.25
-        ty = float(obs_vector[1]) if len(obs_vector) >= 2 else 0.0
+        tx = float(obs_vector[0]) if len(obs_vector) >= 1 else 0.0
+        ty = float(obs_vector[1]) if len(obs_vector) >= 2 else 0.25
         tz = float(obs_vector[2]) if len(obs_vector) >= 3 else 0.235
         cx, cy, cz = 0.0, -0.240, 0.220
 
@@ -198,14 +198,16 @@ class AsyncACTPolicyClient:
         self._pending_req: Optional[dict[str, Any]] = None
         self._req_seq: int = 0
 
-        # Temporal ensembling ring buffer: deque of (base_step_idx, chunk_K_x_5)
+        # Temporal ensembling ring buffers: strictly separate real IPC ACT chunks from fallback chunks
         self._chunk_buffer: deque[tuple[int, list[list[float]]]] = deque(maxlen=max(16, self.chunk_size * 2))
+        self._fallback_chunk_buffer: deque[tuple[int, list[list[float]]]] = deque(maxlen=max(16, self.chunk_size * 2))
         self._latest_chunk: list[list[float]] = [list(SAFE_POSE_Q_RAD) + [0.056]]
         self._latest_chunk_base_step: int = 0
         self._latencies_ms: deque[float] = deque(maxlen=200)
 
         self.ipc_connected: bool = False
-        self.policy_version: str = "act_dr_finetune_dagger_v1"
+        self._ipc_policy_version: str = "act_dr_finetune_dagger_v1"
+        self.policy_version: str = self._ipc_policy_version if server_addr is not None else "fallback"
         self.model_backend: str = (
             "pytorch_act_cvae_transformer" if server_addr is not None else "inproc_act_chunk_fallback"
         )
@@ -230,6 +232,7 @@ class AsyncACTPolicyClient:
         self.close()
         self.server_addr = server_addr
         self.ipc_connected = False
+        self.policy_version = self._ipc_policy_version if server_addr is not None else "fallback"
         self.model_backend = (
             "pytorch_act_cvae_transformer" if server_addr is not None else "inproc_act_chunk_fallback"
         )
@@ -239,6 +242,7 @@ class AsyncACTPolicyClient:
     def reset_episode(self) -> None:
         with self._lock:
             self._chunk_buffer.clear()
+            self._fallback_chunk_buffer.clear()
             self._latest_chunk = [list(SAFE_POSE_Q_RAD) + [0.056]]
             self._latest_chunk_base_step = 0
             self._pending_req = None
@@ -289,7 +293,8 @@ class AsyncACTPolicyClient:
                         infer_ms = float(resp.get("infer_latency_ms", rtt_ms))
                         with self._lock:
                             self.ipc_connected = True
-                            self.policy_version = str(resp.get("policy_version") or self.policy_version)
+                            self._ipc_policy_version = str(resp.get("policy_version") or self._ipc_policy_version)
+                            self.policy_version = self._ipc_policy_version
                             self.model_backend = str(resp.get("model_backend") or "pytorch_act_cvae_transformer")
                             self.last_infer_latency_ms = round(max(infer_ms, rtt_ms), 3)
                             self._latencies_ms.append(self.last_infer_latency_ms)
@@ -311,6 +316,7 @@ class AsyncACTPolicyClient:
                     sock = None
                 with self._lock:
                     self.ipc_connected = False
+                    self.policy_version = "fallback"
                     self.timeout_count += 1
                     self.last_error = str(exc)
                     self._in_flight_since = None
@@ -327,10 +333,15 @@ class AsyncACTPolicyClient:
                 return round(self.last_infer_latency_ms, 3)
             return round(float(np.percentile(np.asarray(self._latencies_ms, dtype=np.float64), 95)), 3)
 
-    def _temporal_ensemble(self, step_idx: int) -> Optional[list[float]]:
+    def _temporal_ensemble(
+        self,
+        step_idx: int,
+        buffer: Optional[deque[tuple[int, list[list[float]]]]] = None,
+    ) -> Optional[list[float]]:
         """Computes exponential-decay Temporal Ensembling `w_i = exp(-m * i)` over covering chunks."""
+        buf = self._chunk_buffer if buffer is None else buffer
         covering: list[tuple[int, list[float]]] = []
-        for base_step, chunk in self._chunk_buffer:
+        for base_step, chunk in buf:
             offset = step_idx - base_step
             if 0 <= offset < len(chunk):
                 covering.append((offset, chunk[offset]))
@@ -392,12 +403,14 @@ class AsyncACTPolicyClient:
                 in_flight_elapsed = (
                     (time.perf_counter() - self._in_flight_since) if self._in_flight_since is not None else 0.0
                 )
-                ensembled = self._temporal_ensemble(step_idx)
+                ensembled = self._temporal_ensemble(step_idx, buffer=self._chunk_buffer)
                 connected = self.ipc_connected
                 latest_chunk = [list(row) for row in self._latest_chunk]
                 base_step = self._latest_chunk_base_step
                 lat_ms = self.last_infer_latency_ms
-                pol_ver = self.policy_version
+                pol_ver = self._ipc_policy_version if ensembled is not None else "fallback"
+                if ensembled is not None:
+                    self.policy_version = pol_ver
                 backend = self.model_backend
 
             if ensembled is not None:
@@ -416,10 +429,14 @@ class AsyncACTPolicyClient:
                     episode_complete_hint=False,
                 )
 
+            if in_flight_elapsed >= self.ipc_timeout_sec or self.timeout_count > 0:
+                failsafe = True
+
             if self.strict_ipc_only:
                 # Strict TCP mode with timeout / no covering chunk -> SAFE_POSE fail-safe deceleration!
-                if in_flight_elapsed >= self.ipc_timeout_sec or self.timeout_count > 0:
-                    failsafe = True
+                # Do NOT push fallback target into `_chunk_buffer` so future ACT chunks stay uncontaminated.
+                with self._lock:
+                    self.policy_version = "fallback"
                 safe_target = list(SAFE_POSE_Q_RAD) + [0.056]
                 return ACTStepOutput(
                     action_5d=safe_target,
@@ -428,13 +445,14 @@ class AsyncACTPolicyClient:
                     infer_latency_ms=lat_ms,
                     infer_p95_ms=self.infer_p95_ms(),
                     ipc_connected=connected,
-                    policy_version=pol_ver,
+                    policy_version="fallback",
                     model_backend=backend,
                     failsafe_triggered=failsafe,
                     episode_complete_hint=False,
                 )
 
-        # Standalone host mode (or external TCP server offline): built-in K-step Physics-Guided ACT chunking
+        # Standalone host mode (or external TCP server offline/delayed): built-in K-step fallback.
+        # Kept strictly separated in `_fallback_chunk_buffer` so `_chunk_buffer` is NEVER polluted.
         t0 = time.perf_counter()
         chunk, done_hint = self._fallback_gen.predict_chunk(
             episode_id=episode_id,
@@ -444,17 +462,14 @@ class AsyncACTPolicyClient:
         )
         infer_ms = round((time.perf_counter() - t0) * 1000.0, 3)
         with self._lock:
-            self._chunk_buffer.append((int(step_idx), chunk))
-            self._latest_chunk = chunk
-            self._latest_chunk_base_step = int(step_idx)
+            self._fallback_chunk_buffer.append((int(step_idx), chunk))
             self.last_infer_latency_ms = infer_ms
             self._latencies_ms.append(infer_ms)
             self._episode_complete_hint = done_hint
+            self.policy_version = "fallback"
             if not self.ipc_connected:
                 self.model_backend = "inproc_act_chunk_fallback"
-                self.policy_version = "act_dr_finetune_dagger_v1"
-            ensembled = self._temporal_ensemble(step_idx) or chunk[0]
-            pol_ver = self.policy_version
+            ensembled = self._temporal_ensemble(step_idx, buffer=self._fallback_chunk_buffer) or chunk[0]
             backend = self.model_backend
 
         return ACTStepOutput(
@@ -464,7 +479,7 @@ class AsyncACTPolicyClient:
             infer_latency_ms=infer_ms,
             infer_p95_ms=self.infer_p95_ms(),
             ipc_connected=self.ipc_connected,
-            policy_version=pol_ver,
+            policy_version="fallback",
             model_backend=backend,
             failsafe_triggered=failsafe,
             episode_complete_hint=done_hint,

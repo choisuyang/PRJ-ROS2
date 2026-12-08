@@ -16,7 +16,9 @@ HIL·안전 가드 순서로 30초 동안 진행하고, 상단 배너에 단계�
 
 - **Physical AI 패널**: `RULE`/`TELEOP(HIL)`/`ACT` 전환(팔이 바쁘면 점선 = 전환 대기), 도메인 선택,
   HIL 원격 개입 토글, 추론 지연/35ms 게이지, 청크 진행, Temporal Ensembling, 100Hz 안전 클램프·위반,
-  트레이 비정형 오차, Sim-to-Sim 성공률 막대.
+  트레이 비정형 오차, Sim-to-Sim 공식 비교군 9종(미보정 Rule·재보정 Rule 동등 병기, 저데이터 Scratch vs DR+Fine-tune 포함)
+  비정형(B+C) 성공률 막대. ACT 의 Rule 대비 우위는 타깃 도메인 수동 재보정 없이 투입되는 조건(ACT DR Zero-shot vs
+  미보정 Rule)으로 한정해 표기한다.
 - **3D 화면**: ACT/TELEOP 모드에서 앞으로 실행할 청크의 TCP 점열을 하늘색 궤적으로, HIL 개입 중에는
   `omx_pack` 주위에 주황·자홍 링을 그린다.
 - 성공률 막대는 서버 `kpi_comparison` 을 우선하고, 없으면 `js/kpi_data.js`

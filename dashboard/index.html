@@ -37,7 +37,7 @@
     <aside>
       <section class="panel" id="act-panel">
         <h2>Physical AI <small>LeRobot ACT · 20Hz · omx_pack</small></h2>
-        <p><span id="act-status" class="badge preview">act_telemetry 미수신</span></p>
+        <p><span id="act-status" class="badge preview">act_telemetry 미수신</span> <span id="act-eval-source" class="badge preview">평가 출처 미수신</span></p>
         <p id="act-policy" class="muted"></p>
         <div class="seg" role="group" aria-label="패킹 스킬 핫스왑">
           <button type="button" data-skill="RULE">RULE</button>
@@ -62,8 +62,9 @@
           <dt>HIL 마스킹 프레임</dt><dd id="act-hil-frames">-</dd>
           <dt>트레이 비정형 오차</dt><dd id="act-perturb">-</dd>
         </dl>
-        <h3>Sim-to-Sim · Rule vs ACT 성공률</h3>
+        <h3>Sim-to-Sim · 공식 비교군 9종 비정형(B+C) 성공률</h3>
         <ul id="act-kpi-bars" class="bars"></ul>
+        <p id="act-kpi-scope" class="muted">ACT 의 Rule 대비 우위는 타깃 도메인 수동 재보정 없이 투입되는 조건(ACT DR Zero-shot vs 미보정 Rule)으로 한정한다. 재보정 Rule 대비 우위는 주장하지 않는다.</p>
         <p id="act-kpi-source" class="muted"></p>
       </section>
       <section class="panel">

@@ -6,8 +6,9 @@ strictly enforcing:
 1. ISO 13850 E-Stop / Hold immediate 0ms freeze (`q_vel = 0`, zero motion).
 2. Non-finite (NaN / Inf) target rejection & fallback to current safe pose.
 3. URDF joint angle hard clamp (`OMXParams.q_min` .. `OMXParams.q_max`) and gripper `[0.000, 0.060] m`.
-4. Maximum joint angular velocity (`<= 2.5 rad/s`) and angular acceleration smoothing
-   (`<= 35.0 rad/s^2`) to eliminate inter-chunk jump jerks.
+4. Maximum joint angular velocity (`<= 2.5 rad/s`) and angular acceleration (`<= 35.0 rad/s^2`)
+   on every 10ms substep, for speed-up AND braking (stopping-distance profile), to eliminate
+   inter-chunk jump jerks. Only protective boundary stops (`boundary_stop_count`) are immediate.
 5. Analytic FK 3D Workspace boundary guard (`z_tcp >= 0.08 m` floor/pedestal clearance and
    `r_tcp <= max_total_reach_m`), projecting any violating candidate back onto the safe segment
    so `safety_violations` always remains `0` while tracking `safety_clamp_count`.
@@ -74,11 +75,13 @@ class SafetyInterpolator100Hz:
         self.safety_clamp_count: int = 0
         self.safety_violations: int = 0
         self.total_substeps: int = 0
+        self.boundary_stop_count: int = 0
 
     def reset_metrics(self) -> None:
         self.safety_clamp_count = 0
         self.safety_violations = 0
         self.total_substeps = 0
+        self.boundary_stop_count = 0
 
     def is_workspace_safe(self, q: Sequence[float]) -> tuple[bool, tuple[float, float, float]]:
         """Checks 3D FK TCP height and radial reach against physical safety boundaries."""
@@ -87,6 +90,16 @@ class SafetyInterpolator100Hz:
         r_3d = math.sqrt(x * x + y * y + (z - self.kin.p.shoulder_z_m) ** 2)
         ok = (z >= self.min_tcp_z_m) and (r_3d <= self.max_tcp_reach_m + 1e-4)
         return ok, (x, y, z)
+
+    def _stopping_speed(self, distance: float, sub_dt: float) -> float:
+        """Largest speed for this substep from which braking at max_joint_acc (one max_dv per
+        substep) still stops within `distance` (discrete-time exact, no overshoot)."""
+        a_dt = self.max_joint_acc_rad_s2 * sub_dt
+        if a_dt <= 0.0:
+            return self.max_joint_vel_rad_s
+        # After moving v*dt this substep, remaining distance must cover v, v-a_dt, ... -> 0.
+        n = math.floor((-1.0 + math.sqrt(1.0 + 8.0 * distance / (a_dt * sub_dt))) / 2.0)
+        return distance / ((n + 1) * sub_dt) + 0.5 * n * a_dt
 
     def sanitize_and_clamp_target(
         self,
@@ -204,18 +217,33 @@ class SafetyInterpolator100Hz:
             prev_g = g
             cand_q = list(q)
             done_all = True
+            boundary_stop = False
 
             for i in range(4):
                 diff = tgt_q[i] - q[i]
-                if abs(diff) > 1e-3:
+                if enable_acc_limit:
+                    # Stopping-distance profile: never carry more speed than can be shed at
+                    # max_joint_acc before the target, and limit |dv| per 10ms substep in BOTH
+                    # directions (speed-up and braking) so |acc| <= max_joint_acc_rad_s2.
+                    v_stop = self._stopping_speed(abs(diff), sub_dt)
+                    desired_v = math.copysign(min(self.max_joint_vel_rad_s, v_stop), diff) if diff else 0.0
+                    dv = desired_v - q_vel[i]
+                    if abs(dv) > max_dv:
+                        desired_v = q_vel[i] + math.copysign(max_dv, dv)
+                    step_v = max(-max_step, min(max_step, desired_v * sub_dt))
+                    if abs(diff) <= 1e-3 and abs(diff - q_vel[i] * sub_dt) <= max_dv * sub_dt:
+                        cand_q[i] = tgt_q[i]  # final settle: the snap itself stays within max_dv
+                    else:
+                        nq = q[i] + step_v
+                        if nq < self.kin.p.q_min[i] or nq > self.kin.p.q_max[i]:
+                            # Overshoot into a URDF limit after an abrupt target change: hard stop.
+                            nq = max(self.kin.p.q_min[i], min(self.kin.p.q_max[i], nq))
+                            boundary_stop = True
+                        cand_q[i] = nq
+                    if abs(tgt_q[i] - cand_q[i]) > 1e-9 or abs(cand_q[i] - q[i]) > 1e-9:
+                        done_all = False
+                elif abs(diff) > 1e-3:
                     desired_v = max(-self.max_joint_vel_rad_s, min(self.max_joint_vel_rad_s, diff / sub_dt))
-                    if enable_acc_limit:
-                        dv = desired_v - q_vel[i]
-                        if abs(dv) > max_dv:
-                            desired_v = q_vel[i] + math.copysign(max_dv, dv)
-                        # Braking bound to prevent overshoot on tight targets
-                        if diff * desired_v > 0.0 and abs(desired_v * sub_dt) > abs(diff):
-                            desired_v = diff / sub_dt
                     step_v = max(-max_step, min(max_step, desired_v * sub_dt))
                     nq = max(self.kin.p.q_min[i], min(self.kin.p.q_max[i], q[i] + step_v))
                     cand_q[i] = nq
@@ -227,6 +255,7 @@ class SafetyInterpolator100Hz:
             ws_ok, _ = self.is_workspace_safe(cand_q)
             if not ws_ok:
                 any_clamped = True
+                boundary_stop = True
                 # Hold at previous safe configuration (or nudge toward SAFE_POSE if needed)
                 if self.is_workspace_safe(prev_q)[0]:
                     cand_q = list(prev_q)
@@ -237,6 +266,10 @@ class SafetyInterpolator100Hz:
                     ]
                 done_all = False
 
+            if boundary_stop:
+                # Protective stops at the workspace / joint boundary are immediate by design and
+                # are the only substeps allowed to exceed max_joint_acc_rad_s2.
+                self.boundary_stop_count += 1
             for i in range(4):
                 q[i] = cand_q[i]
                 q_vel[i] = (q[i] - prev_q[i]) / sub_dt

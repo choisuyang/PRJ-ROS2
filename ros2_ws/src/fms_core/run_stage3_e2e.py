@@ -17,17 +17,29 @@ Verifies all Stage 3 Gate 1 FMS exit criteria:
    - Exact 30.0s (600 ticks @ 20Hz) `start_demo_30s` showcase traverses all 4 phases to `COMPLETED`.
    - `obb_collisions == 0`, `deadlocks_30s == 0`, `illegal_transitions == 0`, `safety_violations == 0`.
    - 20Hz MCAP contains `source="ACT"` & `is_human_intervention=True` frames and passes `sanity_check`.
-4. Saves `ros2_ws/src/fms_core/stage3_fms_report.json` (or into `--output-dir`).
+4. `verify_latency_spike_failsafe()` (`PLAN.md` §6.3.3 / `ADR-007` §2, `P1-4`):
+   - Injected 35~80ms inference spikes, a >100ms stall, and a disconnect against the real
+     `AsyncACTPolicyClient` + `SafetyInterpolator100Hz`: 0 control-loop / heartbeat blocking events,
+     `failsafe_triggered` + `policy_version="fallback"` + `SAFE_POSE` on the first exhausted tick,
+     `<= 2.5 rad/s`, `<= 35.0 rad/s^2`, `z_tcp >= 0.08 m`, `safety_violations == 0`.
+5. `verify_kpi_report_linkage()`:
+   - Gateway telemetry `act_telemetry.kpi_comparison` loads the latest
+     `ai_pipeline/kpi_benchmark_report.json` (`report_source`, `measured_at`, dual Rule baselines,
+     low-data comparison) without hardcoded values.
+6. Saves `ros2_ws/src/fms_core/stage3_fms_report.json` (or into `--output-dir`) with
+   `generated_at` / `git_commit`.
 """
 
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import json
 import math
 from pathlib import Path
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -43,6 +55,7 @@ for _p in (str(_REPO_ROOT), str(_ROS2_SRC), str(_ROS2_SRC / "prj_ros2_interfaces
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from fms_bridge import act_spike_harness  # noqa: E402
 from fms_bridge import (  # noqa: E402
     AsyncACTPolicyClient,
     SafetyInterpolator100Hz,
@@ -320,7 +333,7 @@ def verify_safety_interpolator_and_async_ipc() -> dict[str, Any]:
                 q_rad=SAFE_POSE_Q_RAD,
                 q_vel_rad_s=[0.0, 0.0, 0.0, 0.0],
                 gripper_m=0.056,
-                obs_vector=[0.25, 0.015, 0.235, 0.12],
+                obs_vector=[0.015, 0.25, 0.235, 0.12],
             )
             call_overheads_ms.append((time.perf_counter() - t0) * 1000.0)
             if out.ipc_connected:
@@ -354,7 +367,7 @@ def verify_safety_interpolator_and_async_ipc() -> dict[str, Any]:
             q_rad=[0.3, -0.5, 0.2, 0.4],
             q_vel_rad_s=[0.0, 0.0, 0.0, 0.0],
             gripper_m=0.044,
-            obs_vector=[0.25, 0.0, 0.235, 0.0],
+            obs_vector=[0.0, 0.25, 0.235, 0.0],
         )
         time.sleep(0.08)
         out_fs2 = dead_client.step_20hz(
@@ -364,7 +377,7 @@ def verify_safety_interpolator_and_async_ipc() -> dict[str, Any]:
             q_rad=[0.3, -0.5, 0.2, 0.4],
             q_vel_rad_s=[0.0, 0.0, 0.0, 0.0],
             gripper_m=0.044,
-            obs_vector=[0.25, 0.0, 0.235, 0.0],
+            obs_vector=[0.0, 0.25, 0.235, 0.0],
         )
         assert out_fs2.action_5d[:4] == list(SAFE_POSE_Q_RAD)
     finally:
@@ -491,6 +504,104 @@ def verify_demo_30s_and_mcap(output_dir: Optional[Path] = None) -> dict[str, Any
     return result
 
 
+def verify_latency_spike_failsafe() -> dict[str, Any]:
+    """Verifies P1-4 safety-plane protection under injected inference spikes / timeout / disconnect."""
+    scenarios = act_spike_harness.run_all_spike_scenarios()
+    out: dict[str, Any] = {}
+    for name, sc in scenarios.items():
+        limits = sc["limits"]
+        ok = (
+            sc["control_loop_blocking_events"] == 0
+            and sc["heartbeat_blocking_events"] == 0
+            and sc["fallback_ticks_without_failsafe"] == 0
+            and sc["failsafe_targets_all_safe_pose"]
+            and sc["max_joint_vel_rad_s"] <= limits["max_joint_vel_rad_s"] + 1e-6
+            and sc["max_joint_acc_rad_s2"] <= limits["max_joint_acc_rad_s2"] + 1e-6
+            and sc["min_z_tcp_m"] >= limits["min_z_tcp_m"]
+            and sc["boundary_stop_substeps"] == 0
+            and sc["safety_violations"] == 0
+        )
+        if name == "spike_35_80ms":
+            ok = ok and sc["failsafe_ticks"] == 0 and sc["observed_max_infer_latency_ms"] > 35.0
+        else:
+            ok = ok and sc["failsafe_ticks"] > 0 and sc["client_timeout_count"] >= 1
+        if name == "disconnect":
+            ok = ok and sc["final_policy_version"] == "fallback" and sc["final_home_err_rad"] <= 0.03
+        out[name] = {
+            "passed": bool(ok),
+            **{
+                key: sc[key]
+                for key in (
+                    "injected",
+                    "observed_max_infer_latency_ms",
+                    "client_timeout_count",
+                    "control_loop_blocking_events",
+                    "heartbeat_blocking_events",
+                    "step_call_max_ms",
+                    "tick_work_max_ms",
+                    "heartbeat_max_gap_ms",
+                    "failsafe_ticks",
+                    "first_failsafe_step",
+                    "fallback_ticks_without_failsafe",
+                    "failsafe_targets_all_safe_pose",
+                    "final_policy_version",
+                    "final_home_err_rad",
+                    "max_joint_vel_rad_s",
+                    "max_joint_acc_rad_s2",
+                    "min_z_tcp_m",
+                    "boundary_stop_substeps",
+                    "safety_violations",
+                )
+            },
+        }
+    out["passed"] = all(v["passed"] for v in out.values())
+    return out
+
+
+def verify_kpi_report_linkage() -> dict[str, Any]:
+    """Verifies gateway telemetry exposes the latest KPI benchmark report source / time / comparison rows."""
+    report_path = _REPO_ROOT / "ai_pipeline" / "kpi_benchmark_report.json"
+    sim = FMSSimulator(active_robots=("tb3_1",))
+    try:
+        kpi = dict(sim.build_telemetry_tick()["act_telemetry"]["kpi_comparison"])
+    finally:
+        sim.close()
+    if not report_path.is_file():
+        # Host-only checkout without a measured report: telemetry must say so instead of inventing numbers.
+        return {"passed": kpi.get("status") == "unmeasured", "report_present": False, "kpi_comparison": kpi}
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    rate_keys = (
+        "unstructured_rule_success_rate",
+        "rule_recalibrated_success_rate",
+        "zero_shot_success_rate",
+        "dr_zero_shot_success_rate",
+        "scratch_low_success_rate",
+        "dr_finetune_low_success_rate",
+        "scratch_success_rate",
+        "dr_finetune_success_rate",
+        "unstructured_act_success_rate",
+    )
+    ok = (
+        kpi.get("status") == "measured"
+        and kpi.get("report_source") == "ai_pipeline/kpi_benchmark_report.json"
+        and kpi.get("measured_at") == report.get("generated_at")
+        and kpi.get("low_data_demos") == report.get("low_data_demos")
+        and all(
+            isinstance(kpi.get(k), float) and abs(kpi[k] - float(report[k])) < 1e-4 for k in rate_keys
+        )
+    )
+    return {"passed": bool(ok), "report_present": True, "kpi_comparison": kpi}
+
+
+def _git_commit() -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"], cwd=_REPO_ROOT, text=True, stderr=subprocess.DEVNULL
+        ).strip()
+    except Exception:
+        return "unknown"
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="PRJ-ROS2 Stage 3 FMS Integration Verifier")
     parser.add_argument("--output-dir", type=Path, default=None)
@@ -499,13 +610,23 @@ def main(argv: Optional[list[str]] = None) -> int:
     r_hotswap = verify_hotswap_and_hil()
     r_safety_ipc = verify_safety_interpolator_and_async_ipc()
     r_demo = verify_demo_30s_and_mcap(output_dir=args.output_dir)
+    r_spike = verify_latency_spike_failsafe()
+    r_kpi = verify_kpi_report_linkage()
 
-    all_pass = bool(r_hotswap["passed"] and r_safety_ipc["passed"] and r_demo["passed"])
+    all_pass = bool(
+        r_hotswap["passed"] and r_safety_ipc["passed"] and r_demo["passed"] and r_spike["passed"] and r_kpi["passed"]
+    )
     report = {
         "status": "PASS" if all_pass else "FAIL",
+        "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "git_commit": _git_commit(),
+        "packing_eval_source": "fms_scenario",
+        "result_source": "fms_scenario",
         "hotswap_and_hil": r_hotswap,
         "safety_100hz_and_async_ipc": r_safety_ipc,
         "demo_30s_and_mcap": r_demo,
+        "latency_spike_failsafe": r_spike,
+        "kpi_report_linkage": r_kpi,
     }
 
     report_path = (
@@ -534,7 +655,22 @@ def main(argv: Optional[list[str]] = None) -> int:
         f"ACT_frames={r_demo['mcap_act_source_frames']}, HIL_frames={r_demo['mcap_hil_source_frames']}, "
         f"promoted={r_demo['mcap_promoted']}/{r_demo['mcap_total_episodes']}"
     )
-    print(f"  - Report saved: {report_path}")
+    print(
+        "  - Latency Spike Fail-safe (P1-4): "
+        + ", ".join(
+            f"{name}: blocking={sc['control_loop_blocking_events']}/{sc['heartbeat_blocking_events']}, "
+            f"failsafe_ticks={sc['failsafe_ticks']}, acc_max={sc['max_joint_acc_rad_s2']}, "
+            f"violations={sc['safety_violations']}"
+            for name, sc in r_spike.items()
+            if isinstance(sc, dict)
+        )
+    )
+    kc = r_kpi["kpi_comparison"]
+    print(
+        f"  - KPI Report Linkage: status={kc.get('status')}, source={kc.get('report_source')}, "
+        f"measured_at={kc.get('measured_at')}, passed={r_kpi['passed']}"
+    )
+    print(f"  - Report saved: {report_path} (generated_at={report['generated_at']})")
     return 0 if all_pass else 1
 
 

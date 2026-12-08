@@ -296,6 +296,7 @@ map
       "joint_positions": [0.0, -1.05, 0.35, 0.70],
       "gripper_width_m": 0.058,
       "safe_pose_verified": true,
+      "max_joint_home_err_rad": 0.0,
       "skill_idle": true,
       "active_mode": "RULE",
       "workspace_locked": false,
@@ -309,6 +310,7 @@ map
       "joint_positions": [1.57, -0.40, 0.85, 0.65],
       "gripper_width_m": 0.048,
       "safe_pose_verified": false,
+      "max_joint_home_err_rad": 1.57,
       "skill_idle": false,
       "active_mode": "RULE",
       "workspace_locked": true,
@@ -359,6 +361,7 @@ map
   "learning_state": {
     "episode_id": "EP-20261207-001-A1",
     "skill_mode": "RULE",
+    "packing_eval_source": "fms_scenario",
     "is_human_intervention": false,
     "sanity_pass_rate": 1.0,
     "promoted_episodes": 24,
@@ -374,7 +377,8 @@ map
     "e2e_success_rate": 1.0,
     "collisions": 0,
     "deadlocks": 0,
-    "avg_mttr_sec": 0.0
+    "avg_mttr_sec": 0.0,
+    "result_source": "fms_scenario"
   },
   "fleet_kpis": {
     "completed_orders": 12,
@@ -395,6 +399,9 @@ map
     "policy_version": "act_dr_finetune_dagger_v1",
     "model_backend": "pytorch_act_cvae_transformer",
     "sim_domain": "degraded_real_sim",
+    "packing_eval_source": "fms_scenario",
+    "result_source": "fms_scenario",
+    "last_pack_result": { "eval_source": "fms_scenario", "success": true, "detail": "fms_scenario_ok" },
     "ipc_connected": false,
     "infer_latency_ms": 4.8,
     "infer_p95_ms": 6.4,
@@ -417,15 +424,32 @@ map
       "headline": ""
     },
     "kpi_comparison": {
-      "unstructured_act_success_rate": 0.90,
-      "unstructured_rule_success_rate": 0.433,
-      "zero_shot_success_rate": 0.567,
-      "scratch_success_rate": 0.633,
-      "mean_infer_latency_ms": 5.2
+      "status": "measured",
+      "result_source": "kpi_eval",
+      "report_source": "ai_pipeline/kpi_benchmark_report.json",
+      "measured_at": "2026-12-08T19:19:30+09:00",
+      "display_label": "MuJoCo KPI 실측 (kpi_eval)",
+      "unstructured_act_success_rate": 1.0,
+      "unstructured_rule_success_rate": 0.46,
+      "zero_shot_success_rate": 0.05,
+      "scratch_success_rate": 0.97,
+      "rule_recalibrated_success_rate": 1.0,
+      "dr_zero_shot_success_rate": 0.98,
+      "scratch_low_success_rate": 0.57,
+      "dr_finetune_low_success_rate": 1.0,
+      "dr_finetune_success_rate": 1.0,
+      "mean_infer_latency_ms": 15.83,
+      "p99_infer_latency_ms": 31.997,
+      "low_data_demos": 10
     }
   }
 }
 ```
+> **출처 구분 규칙**:
+> - `packing_eval_source` / `result_source`: 경량 FMS 루프 시나리오 판정 시 `"fms_scenario"`, `.venv` MuJoCo 접촉 물리 실측 연동 시 `"mujoco_physics"`, 오프라인 벤치마크 리포트 실측 시 `"kpi_eval"`로 명시 구분한다.
+> - `kpi_comparison` 지표(`PLAN.md` §6.3.2 공식 비교군의 비정형 `B+C` 성공률): `unstructured_rule_success_rate` = 미보정 Rule(`rule_ik`), `rule_recalibrated_success_rate` = 재보정 Rule(`rule_ik_target_recalibrated`, 동등 병기), `zero_shot_success_rate` = `act_zero_shot`, `dr_zero_shot_success_rate` = `act_dr_pretrain_only`, `scratch_low_success_rate` / `dr_finetune_low_success_rate` = 타깃 `low_data_demos`개 데모의 `act_scratch_low` / `act_dr_finetune_low`, `scratch_success_rate` = `act_scratch`, `dr_finetune_success_rate` = `act_dr_finetune`, `unstructured_act_success_rate` = `act_dr_finetune_dagger`. `p99_infer_latency_ms`는 가장 나쁜 개별 런의 단독 `p99`(합산 백분위수 아님). ACT의 Rule 대비 우위 표기는 `dr_zero_shot_success_rate` vs `unstructured_rule_success_rate`(수동 재보정 없는 조건)로 한정한다.
+> - `kpi_comparison`: 실측 리포트 파일이 미존재·미로드 상태일 때는 하드코딩 수치를 넣지 않고 `"status": "unmeasured"`, `"report_source": null`, `"measured_at": null`, `"display_label": "미측정"`, 모든 지표 `null`로 반환한다.
+> - `act_telemetry.policy_version`: 비동기 TCP 추론 타임아웃·지연·오류 등으로 폴백이 동작하는 구간에는 `"fallback"`을 기록한다.
 
 #### (2) `safety_state`
 ```json
@@ -598,11 +622,13 @@ map
 - **프레임 구조**: 4바이트 Big-Endian `uint32` 길이 헤더(`struct.Struct("!I")`) + UTF-8 JSON 페이로드
 - **비동기 제어/추론 분리**:
   - 제어 루프: **20 Hz (`50 ms`)** 비블로킹 Temporal Ensembling (`w_i = exp(-m * i)`, 기본 `m = 0.01`, 청크 길이 `K = 10`)
-  - 저수준 안전 보간 래퍼: **100 Hz (`10 ms`, 5 substeps)** 관절 한계·각속도(`<= 2.5 rad/s`)·각가속도·3D 작업영역 경계(`z_tcp >= 0.08 m`, `r_tcp <= max_total_reach_m`) 클램프 및 ISO 13850 E-Stop 0ms 동결
-  - 추론 지연 예산: `infer_p95_ms <= 35.0 ms` (서버 타임아웃 `> 100 ms` 또는 연결 단절 시 자동 내장 폴백 또는 `SAFE_POSE` 감속 복귀)
+  - 저수준 안전 보간 래퍼: **100 Hz (`10 ms`, 5 substeps)** 관절 한계·각속도(`<= 2.5 rad/s`)·각가속도(`<= 35.0 rad/s²`, 가속·감속 모두 10ms 서브스텝 단위 적용; 작업영역·관절 한계 경계의 보호 정지만 즉시 정지)·3D 작업영역 경계(`z_tcp >= 0.08 m`, `r_tcp <= max_total_reach_m`) 클램프 및 ISO 13850 E-Stop 0ms 동결
+  - 추론 지연 예산 (`PLAN.md` §6.3.3 / `ADR-007` §2, `P1-4`): 루프백 TCP 왕복 지연(`tcp_round_trip_ms`, 장면 렌더 포함, 20Hz 런당 `>= 600` 표본)이 **각 런 단독 `p99 <= 35.0 ms`** (다수 런 합산 판정 금지, 런별 `p50/p95/p99/max` 공개). 실시간 텔레메트리의 `infer_p95_ms`는 최근 200회 이동 창 참고 지표다.
+  - 스파이크 보호: 지연이 `35.0 ms`를 넘어도 `100 ms` 이내면 유효 청크 잔여 스텝으로 앙상블을 유지한다(20Hz 루프·안전 하트비트 블로킹 `0건`). 서버 타임아웃 `> 100 ms` 또는 연결 단절 후 **유효 청크가 소진된 첫 틱**에 `failsafe_triggered = true`, `policy_version = "fallback"`으로 전환해 `SAFE_POSE` 감속 복귀(strict) 또는 내장 폴백 청크(FMS 기본)를 실행한다.
 
 ### 6.2 추론 요청 (`act_infer_request`)
 - `obs_vector`: `omx_pack` 베이스 좌표계 기준 `[target_x_m, target_y_m, target_z_m, target_yaw_rad]`
+  - §1.3 마운팅 규약에 따라 `omx_pack` `+X`축은 패킹–컨베이어 축 대비 `+90°` 회전 배치되므로, 정준 트레이 중심은 **`+Y: (0.000, +0.250)`** (`z ≈ 0.235 m`), 컨베이어 투입 중심은 **`-Y: (0.000, -0.240)`**이다.
 - `overhead_rgb_b64`, `wrist_rgb_b64`: 선택 필드(빈 문자열일 경우 추론 서버가 `q_rad` + `obs_vector` 기반 오프스크린 렌더링 또는 상태 조건부 추론 수행)
 
 ```json
@@ -617,7 +643,7 @@ map
   "q_rad": [0.0, -1.05, 0.35, 0.70],
   "q_vel_rad_s": [0.0, 0.0, 0.0, 0.0],
   "gripper_m": 0.056,
-  "obs_vector": [0.250, 0.015, 0.220, 0.12],
+  "obs_vector": [0.015, 0.250, 0.235, 0.12],
   "overhead_rgb_b64": "",
   "wrist_rgb_b64": "",
   "chunk_size": 10
@@ -626,6 +652,7 @@ map
 
 ### 6.3 추론 응답 (`act_infer_response`)
 - `action_chunk`: 길이 `K=10`인 `[q1, q2, q3, q4, gripper_m]` 2차원 배열
+- 비동기 추론 타임아웃·지연·오류로 폴백 동작 시 폴백 청크는 정상 ACT Temporal Ensembling 버퍼에 적재하지 않고 분리 유지하며, 클라이언트 응답·텔레메트리의 `policy_version`에 `"fallback"`을 기록한다.
 
 ```json
 {
