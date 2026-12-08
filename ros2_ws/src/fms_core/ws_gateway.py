@@ -524,8 +524,24 @@ class FMSWebGateway:
                 pass
 
 
+def _parse_act_server(spec: Optional[str]) -> Optional[tuple[str, int]]:
+    if not spec or not str(spec).strip():
+        return None
+    text = str(spec).strip()
+    if ":" not in text:
+        raise ValueError(f"--act-server must be HOST:PORT, got {spec!r}")
+    host, port_str = text.rsplit(":", 1)
+    return (host.strip() or "127.0.0.1", int(port_str))
+
+
 async def _run_cli(args: argparse.Namespace) -> int:
-    sim = FMSSimulator(enable_multifleet=args.multifleet)
+    act_addr = _parse_act_server(args.act_server)
+    sim = FMSSimulator(
+        enable_multifleet=args.multifleet,
+        act_server_addr=act_addr,
+        default_pack_mode=args.pack_mode,
+        sim_domain=args.sim_domain,
+    )
     gw = FMSWebGateway(
         sim=sim,
         host=args.host,
@@ -535,7 +551,11 @@ async def _run_cli(args: argparse.Namespace) -> int:
         allow_null_origin=args.allow_null_origin,
     )
     await gw.start()
-    print(f"FMSWebGateway listening: HTTP http://{args.host}:{gw.actual_http_port}/  WS ws://{args.host}:{gw.actual_ws_port}/ws")
+    print(
+        f"FMSWebGateway listening: HTTP http://{args.host}:{gw.actual_http_port}/  "
+        f"WS ws://{args.host}:{gw.actual_ws_port}/ws  "
+        f"(multifleet={args.multifleet}, pack_mode={args.pack_mode}, domain={args.sim_domain}, act_server={act_addr})"
+    )
     try:
         while True:
             await asyncio.sleep(1.0)
@@ -543,17 +563,41 @@ async def _run_cli(args: argparse.Namespace) -> int:
         pass
     finally:
         await gw.stop()
+        sim.close()
     return 0
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="PRJ-ROS2 Stage 1 HTTP + RFC 6455 WebSocket Gateway")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--http-port", type=int, default=8080)
-    parser.add_argument("--ws-port", type=int, default=8765)
-    parser.add_argument("--auto-orders", action="store_true")
-    parser.add_argument("--multifleet", action="store_true")
-    parser.add_argument("--allow-null-origin", action="store_true")
+    parser = argparse.ArgumentParser(
+        description="PRJ-ROS2 Stage 1-3 Dual HTTP Static (dashboard/) + RFC 6455 WebSocket Gateway"
+    )
+    parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
+    parser.add_argument("--http-port", type=int, default=8080, help="HTTP static UI port (0 = ephemeral)")
+    parser.add_argument("--ws-port", type=int, default=8765, help="WebSocket telemetry/command port (0 = ephemeral)")
+    parser.add_argument("--auto-orders", action="store_true", help="Continuously enqueue sample orders")
+    parser.add_argument("--multifleet", action="store_true", help="Enable 3-robot WHCA* multi-fleet (tb3_1~3)")
+    parser.add_argument(
+        "--pack-mode",
+        choices=("RULE", "TELEOP", "ACT"),
+        default="RULE",
+        help="Initial omx_pack skill mode (default: RULE)",
+    )
+    parser.add_argument(
+        "--sim-domain",
+        choices=("clean_sim", "degraded_real_sim"),
+        default="clean_sim",
+        help="Initial packing domain (default: clean_sim)",
+    )
+    parser.add_argument(
+        "--act-server",
+        default=None,
+        help="Optional local TCP ACT inference server address HOST:PORT (e.g. 127.0.0.1:18765)",
+    )
+    parser.add_argument(
+        "--allow-null-origin",
+        action="store_true",
+        help="Allow Origin: null / file:// browser clients (disabled by default)",
+    )
     args = parser.parse_args(argv)
     return asyncio.run(_run_cli(args))
 

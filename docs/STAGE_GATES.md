@@ -33,14 +33,15 @@
 - [x] **필수 장애 주입 6종(`M1~M6`) + 자체 엣지 케이스 12종(`E1~E12`, 총 18종)** 자동화 검증 전원 PASS (`18/18 PASS`, 실측 MTTR 계측 및 ISO 13850 E-Stop 래치·Reset≠Restart 포함)
 - [x] Gate 2 (`[CL] 검증봇` `[VERDICT: PASS]` + `[AG] 비평가` `[VERDICT: PASS]` + `[AG] 기획봇` `[VERDICT: PASS]`) → Gate 3 (`[AG] 개발총괄봇` `[VERDICT: PASS]`) → Gate 4 (`[CL] 문서관리봇` `[VERDICT: PASS]`) PASS (`[AG] 하네스엔지니어` 1→2 전환 감사 `[HARNESS_AUDIT: PASS]` 완료)
 
-## 3단계: 패킹 AI(LeRobot ACT) & Sim-to-Real + 정량 KPI · 30초 데모
-- **상태**: `대기 (HARNESS §3.1 제3호 Hard Stop — 3단계 AI/ROS 2 패키지 설치 및 Git 커밋 사용자 승인 대기중)`
-- [ ] MuJoCo 접촉 물리·합성 데이터 + DR 사전학습 파이프라인 구축 (`ai_pipeline/`)
-- [ ] `omx_pack` `ExecuteSkill` `ACT` 플러그인 핫스왑 + 비동기 GPU 추론↔20Hz 실행기 + 저수준 50~100Hz 안전 보간 래퍼 통합
-- [ ] 비정형 오차(`±1/±3/±4cm`, `±15°`) 구간별 **비전 보정 Rule(IK) vs ACT** 공정 비교 (목표: 비정형 구간 ACT **≥85%**, 30회 시행, 추론 지연 **≤35ms**)
-- [ ] Sim-to-Real 3단계 비교(실기 Scratch vs MuJoCo Zero-shot vs DR+파인튜닝) 및 열화 포함 `docs/experiments/KPI_LOG.md` 완성
-- [ ] 3D 관제 + 시뮬/실기 30초 포트폴리오 데모 완성
-- [ ] Gate 2 → Gate 3 → Gate 4 → Gate 5 (`[AG] 총괄비서` 최종 완료 보고)
+## 3단계: 패킹 AI(LeRobot ACT) & Sim-to-Sim(ADR-006 가상 실기 열화 전이) + 정량 KPI · 30초 데모
+- **상태**: `진행중 (2026-12-08 ADR-006 Hard Stop 해제 승인 — 로컬 .venv Python + MuJoCo + ACT 시뮬레이션 우선 착수; 실기·WSL2 ROS 2/Gazebo는 1월 이후 별도 게이트)`
+- [x] 로컬 IPC / 비동기 ACT 추론 요청·응답 스키마 `docs/INTERFACES.md` §6 동결 및 Gate 0(`[AG] 기획봇` `PLAN.md` v2.3 `ADR-006` 정합화 `[VERDICT: PASS]`) 승인
+- [ ] 로컬 `.venv` 격리 구축 및 MuJoCo 접촉 물리·합성 데이터 + DR 사전학습 파이프라인 구축 (`ai_pipeline/`, Parquet+MP4 확장)
+- [x] `omx_pack` `ExecuteSkill` `ACT` 플러그인 핫스왑(`RULE | TELEOP | ACT`) + 비동기 추론↔20Hz Temporal Ensembling 실행기 + 저수준 100Hz 안전 보간 래퍼(위반 0건) + DAgger-lite HIL 개입 통합 *(주 개발 `[AG] 프로그래머` 완료 — 실 PyTorch ACT 서버 통합 검증 대기)*
+- [ ] 비정형 오차(`±1/±3/±4cm`, `±15°`) 구간별 **비전 보정 Rule(IK) vs ACT** 공정 비교 (목표: 비정형 구간 ACT **≥85%**, 각 구간 ≥30회 시행, 추론 지연 **≤35ms**)
+- [ ] Sim-to-Sim 3단계 전이 비교(가상 실기 `degraded_real_sim` Scratch vs `clean_sim` Zero-shot vs MuJoCo DR+파인튜닝 + DAgger-lite) 및 열화·실패 모드 솔직 기록 `docs/experiments/KPI_LOG.md` 완성
+- [ ] 3D 웹 관제 사이트 v3(실시간 ACT 추론 지연·청크 궤적·KPI 비교 오버레이 + 원클릭 30초 포트폴리오 데모) 완성
+- [ ] Gate 2(3자 병렬) → Gate 3 → Gate 4 → 하네스 감사 → Gate 5 (`[AG] 총괄비서` 최종 완료 보고)
 
 ---
 
@@ -48,9 +49,9 @@
 | 날짜 | 단계 / 작업 | 커밋/브랜치 | Gate 2 (`[CL] 검증봇` / `[AG] 비평가`) | Gate 3 (`[AG] 개발총괄봇`) | Gate 4 (`[CL] 문서관리봇`) | 비고 |
 |---|---|---|---|---|---|---|
 | 2026-12-07 | 사전 기획 & 하네스 구축 | `SuYang/setup-git-repository` | `PLAN.md` v2.0 교차 검토 완료 | 해당없음 | 해당없음 | v2.1~2.2 3D관제·하네스 반영 완료 |
-| 2026-12-07 | 0단계 코어 동결 (`INTERFACES.md`, 14 IDL, 4-DOF IK/SAT, ISO 13850, 3D UI 초안, 67 tests) | `SuYang/setup-git-repository` (미커밋) | PASS / PASS | PASS | PASS | 전 게이트 P1 0건 완료 (`ADR-005` ROS2/실기 빌드는 별도 게이트) |
-| 2026-12-07 | 1단계 MVP 단일 루프 + 실시간 3D 관제 v1 + 20Hz MCAP 10회 연속 개통 (`116/116 tests`) | `SuYang/setup-git-repository` (미커밋) | PASS / PASS | PASS | PASS | `10/10 E2E`, `10/10 Sanity`, WebGL LIVE 검증 완료 (`ADR-005` Python 시뮬) |
-| 2026-12-08 | 2단계 3대 멀티플릿 WHCA* + 실시간 3D 관제 v2 + 연속 20회 E2E + 18종 장애·엣지 검증 (`161/161 tests`) | `SuYang/setup-git-repository` (미커밋) | PASS / PASS (+기획봇 PASS) | PASS | PASS | `20/20 E2E(3.726/min)`, OBB 충돌 0(`13.79cm`), 데드락 0, `18/18` 장애 PASS |
+| 2026-12-07 | 0단계 코어 동결 (`INTERFACES.md`, 14 IDL, 4-DOF IK/SAT, ISO 13850, 3D UI 초안, 67 tests) | `SuYang/setup-git-repository` (`9fd3fb8`) | PASS / PASS | PASS | PASS | 전 게이트 P1 0건 완료 (`ADR-005` ROS2/실기 빌드는 별도 게이트) |
+| 2026-12-07 | 1단계 MVP 단일 루프 + 실시간 3D 관제 v1 + 20Hz MCAP 10회 연속 개통 (`116/116 tests`) | `SuYang/setup-git-repository` (`9fd3fb8`) | PASS / PASS | PASS | PASS | `10/10 E2E`, `10/10 Sanity`, WebGL LIVE 검증 완료 (`ADR-005` Python 시뮬) |
+| 2026-12-08 | 2단계 3대 멀티플릿 WHCA* + 실시간 3D 관제 v2 + 연속 20회 E2E + 18종 장애·엣지 검증 (`161/161 tests`) | `SuYang/setup-git-repository` (`9fd3fb8`) | PASS / PASS (+기획봇 PASS) | PASS | PASS | `20/20 E2E(3.726/min)`, OBB 충돌 0(`13.79cm`), 데드락 0, `18/18` 장애 PASS |
 
 ## P2 백로그
 - **[3단계 패킹 AI(LeRobot ACT) · Sim-to-Real · ADR-005 ROS 2/실기 게이트 반영]**

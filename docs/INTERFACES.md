@@ -388,6 +388,41 @@ map
     "last_mttr_sec": 0.0,
     "chain_dispatches": 4,
     "active_robots": 3
+  },
+  "act_telemetry": {
+    "skill_mode": "ACT",
+    "pending_skill_mode": null,
+    "policy_version": "act_dr_finetune_dagger_v1",
+    "model_backend": "pytorch_act_cvae_transformer",
+    "sim_domain": "degraded_real_sim",
+    "ipc_connected": false,
+    "infer_latency_ms": 4.8,
+    "infer_p95_ms": 6.4,
+    "latency_budget_ms": 35.0,
+    "chunk_size": 10,
+    "chunk_step_index": 3,
+    "temporal_ensemble_k": 0.01,
+    "active_chunk_preview": [[0.0, -1.05, 0.35, 0.70, 0.056]],
+    "active_chunk_tcp_xyz": [[3.75, 0.80, 0.28]],
+    "safety_clamp_count": 0,
+    "safety_violations": 0,
+    "hil_intervention_active": false,
+    "hil_frames_masked": 0,
+    "target_perturbation": { "dx_cm": 0.0, "dy_cm": 0.0, "dyaw_deg": 0.0 },
+    "demo_30s": {
+      "active": false,
+      "phase": "IDLE",
+      "elapsed_sec": 0.0,
+      "duration_sec": 30.0,
+      "headline": ""
+    },
+    "kpi_comparison": {
+      "unstructured_act_success_rate": 0.90,
+      "unstructured_rule_success_rate": 0.433,
+      "zero_shot_success_rate": 0.567,
+      "scratch_success_rate": 0.633,
+      "mean_infer_latency_ms": 5.2
+    }
   }
 }
 ```
@@ -514,3 +549,97 @@ map
 | `EDGE_12` | `E10_ARUCO_BLIND_LOW_LIGHT` | 근접 사각지대(`<20~25cm`) 및 저조도 마커 소실 | `<20~25cm` `odom` 직진 진입 전환 및 저조도 일시 소실 복구/안전 복귀 검증 |
 | `EDGE_12` | `E11_WIFI_JITTER_DELAY` | 관제 평면 Wi-Fi 지터/버스트 지연 | 관제 평면 지연과 안전 하트비트 평면 분리 확인 및 >500ms 단절 시 오작동 없이 Fail-safe 정지 |
 | `EDGE_12` | `E12_ADJACENT_BAY_ARM_MOTION` | 팔 동작 중 인접 베이(`PICK_A` 작업 중 `PICK_B`) AMR 진입 시도 | `can_enter_bay` Workspace Lock으로 스테이징 대기 차단 → 팔 `SAFE_POSE` 및 Lock 해제 후 진입 허가 |
+
+#### (6) `set_pack_skill_mode` (3단계 안전 핫스왑: `RULE | TELEOP | ACT` + 시뮬레이션 도메인)
+- **안전 핫스왑 불변식**: `omx_pack`이 유휴(`busy == false`) 및 `SAFE_POSE` 상태일 때만 즉시 `mode`를 전환한다. 팔이 동작 중이면 `act_telemetry.pending_skill_mode`에 예약해 두었다가 에피소드 종료 및 `SAFE_POSE` 도달 직후 원자적으로 전환한다.
+```json
+{
+  "schema_version": "1.1",
+  "type": "set_pack_skill_mode",
+  "timestamp_ms": 1796646706000,
+  "request_id": "req-mode-01",
+  "mode": "ACT",
+  "sim_domain": "degraded_real_sim"
+}
+```
+
+#### (7) `hil_intervene` (3단계 DAgger-lite 실시간 원격 개입 마스킹)
+- 활성 패킹 에피소드 중 `active: true` 수신 시 즉시 `TELEOP` 개입 상태로 전환하여 기록되는 모든 `/omx_pack/action` 프레임에 `source="TELEOP"`, `is_human_intervention=true`를 마스킹하고 `EpisodeEvent.is_human_intervention=true`에 반영한다. `active: false` 시 원래 스킬 모드로 복귀한다.
+```json
+{
+  "schema_version": "1.1",
+  "type": "hil_intervene",
+  "timestamp_ms": 1796646707000,
+  "request_id": "req-hil-01",
+  "active": true,
+  "delta_xyz_m": [0.0, 0.0, 0.0]
+}
+```
+
+#### (8) `start_demo_30s` (3단계 30초 포트폴리오 쇼케이스 자동 시나리오 기동)
+- 정확히 30초(`600 ticks @ 20Hz`) 동안 4단계 쇼케이스(`MULTI_FLEET_WHCA` 0~8s → `ACT_20HZ_UNSTRUCTURED_PACK` 8~19s → `HIL_AND_SAFETY_GUARD` 19~25s → `PORTFOLIO_SUMMARY` 25~30s → `COMPLETED`)를 끊김 없이 실시간 구동한다.
+```json
+{
+  "schema_version": "1.1",
+  "type": "start_demo_30s",
+  "timestamp_ms": 1796646708000,
+  "request_id": "req-demo-01"
+}
+```
+
+---
+
+## 6. 로컬 TCP/IPC 비동기 ACT 추론 프로토콜 (`schema_version: "1.2"`, 3단계 동결)
+
+호스트 FMS(`ros2_ws/src/fms_bridge/act_async_client.py`, Python 3.12 stdlib + `numpy`)와 격리된 PyTorch/MuJoCo AI 추론 서버(`.venv` 내 `ai_pipeline/act_inference_server.py`) 간의 저지연 로컬 통신 규약이다.
+
+### 6.1 전송 프레이밍 & 타이밍 예산
+- **전송 계층**: `127.0.0.1` 루프백 TCP (`TCP_NODELAY = 1`)
+- **프레임 구조**: 4바이트 Big-Endian `uint32` 길이 헤더(`struct.Struct("!I")`) + UTF-8 JSON 페이로드
+- **비동기 제어/추론 분리**:
+  - 제어 루프: **20 Hz (`50 ms`)** 비블로킹 Temporal Ensembling (`w_i = exp(-m * i)`, 기본 `m = 0.01`, 청크 길이 `K = 10`)
+  - 저수준 안전 보간 래퍼: **100 Hz (`10 ms`, 5 substeps)** 관절 한계·각속도(`<= 2.5 rad/s`)·각가속도·3D 작업영역 경계(`z_tcp >= 0.08 m`, `r_tcp <= max_total_reach_m`) 클램프 및 ISO 13850 E-Stop 0ms 동결
+  - 추론 지연 예산: `infer_p95_ms <= 35.0 ms` (서버 타임아웃 `> 100 ms` 또는 연결 단절 시 자동 내장 폴백 또는 `SAFE_POSE` 감속 복귀)
+
+### 6.2 추론 요청 (`act_infer_request`)
+- `obs_vector`: `omx_pack` 베이스 좌표계 기준 `[target_x_m, target_y_m, target_z_m, target_yaw_rad]`
+- `overhead_rgb_b64`, `wrist_rgb_b64`: 선택 필드(빈 문자열일 경우 추론 서버가 `q_rad` + `obs_vector` 기반 오프스크린 렌더링 또는 상태 조건부 추론 수행)
+
+```json
+{
+  "schema_version": "1.2",
+  "type": "act_infer_request",
+  "request_id": "act-req-0001",
+  "timestamp_ms": 1796646800000,
+  "episode_id": "EP-20261208-001-A1",
+  "step_idx": 12,
+  "domain": "degraded_real_sim",
+  "q_rad": [0.0, -1.05, 0.35, 0.70],
+  "q_vel_rad_s": [0.0, 0.0, 0.0, 0.0],
+  "gripper_m": 0.056,
+  "obs_vector": [0.250, 0.015, 0.220, 0.12],
+  "overhead_rgb_b64": "",
+  "wrist_rgb_b64": "",
+  "chunk_size": 10
+}
+```
+
+### 6.3 추론 응답 (`act_infer_response`)
+- `action_chunk`: 길이 `K=10`인 `[q1, q2, q3, q4, gripper_m]` 2차원 배열
+
+```json
+{
+  "schema_version": "1.2",
+  "type": "act_infer_response",
+  "request_id": "act-req-0001",
+  "ok": true,
+  "error_code": 0,
+  "policy_version": "act_dr_finetune_dagger_v1",
+  "model_backend": "pytorch_act_cvae_transformer",
+  "infer_latency_ms": 4.82,
+  "chunk_size": 10,
+  "action_chunk": [
+    [0.01, -0.98, 0.41, 0.65, 0.056]
+  ]
+}
+```

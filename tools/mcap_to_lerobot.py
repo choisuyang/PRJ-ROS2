@@ -6,8 +6,10 @@ MCAP 컨테이너는 공개 스펙의 레코드(Header/Schema/Channel/Message/Ch
 * 메시지 인코딩은 ``json`` 만 해석한다. 실기 ``rosbag2`` 의 ``cdr`` 은 ``mcap``/``mcap_ros2``
   설치 승인 후 지원해야 하며, 지금은 명시적으로 오류를 낸다.
 * 압축 Chunk(lz4/zstd)는 지원하지 않는다.
-* ``pyarrow``/영상 코덱이 없으므로 Parquet+MP4 대신 ``npz``(JPEG 바이트 그대로 보관)를 쓴다.
-  LeRobot 로더로 바로 읽는 형식이 아니라 같은 디렉터리·필드 이름을 쓰는 중간 형식이다.
+* ``npz``(JPEG 바이트 그대로 보관)는 항상 쓴다.
+* ``pyarrow`` 가 있으면 LeRobot v2 ``data/chunk-XXX/episode_XXXXXX.parquet`` 를, ``imageio`` 가 있으면
+  ``videos/chunk-XXX/observation.images.{overhead,wrist}/episode_XXXXXX.mp4`` (20fps) 를 추가로 만든다.
+  MP4 코덱이 없으면 PNG 프레임 디렉터리(무손실)로 대신한다. 둘 다 없는 환경은 ``npz`` 만 만든다.
 
 프레임 정렬 규약: 채널 metadata 에 ``sequence=tick20hz`` 가 있으면 Message.sequence 를 20Hz
 녹화 틱 번호로 쓴다. 없으면 타임스탬프로 슬롯을 추정한다(``tools.sanity_check.assign_slots``).
@@ -22,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import io
 import json
 import struct
 import sys
@@ -410,6 +413,102 @@ def _write_jsonl(path: Path, rows: list[dict]) -> None:
     )
 
 
+# --------------------------------------------------------------------------- LeRobot v2 Parquet+MP4
+
+VIDEO_KEYS = {"observation.images.overhead": "fixed", "observation.images.wrist": "wrist"}
+PARQUET_PATH = "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet"
+VIDEO_PATH = "videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4"
+MP4_CODECS = (("libx264", ["-crf", "10"], "yuv444p"), ("mpeg4", ["-q:v", "2"], "yuv420p"))
+
+
+def _optional(name: str):
+    try:
+        return __import__(name, fromlist=["_"])
+    except ImportError:
+        return None
+
+
+def _write_parquet(path: Path, frames: dict[str, np.ndarray]) -> None:
+    pa = _optional("pyarrow")
+    pq = _optional("pyarrow.parquet")
+
+    def vector(array: np.ndarray):
+        flat = pa.array(array.astype(np.float32).reshape(-1), type=pa.float32())
+        return pa.FixedSizeListArray.from_arrays(flat, array.shape[1])
+
+    done = np.zeros(len(frames["frame_index"]), dtype=np.bool_)
+    done[-1] = True
+    pq.write_table(pa.table({
+        "timestamp": pa.array(frames["timestamp"].astype(np.float32)),
+        "frame_index": pa.array(frames["frame_index"]),
+        "episode_index": pa.array(frames["episode_index"]),
+        "index": pa.array(frames["index"]),
+        "task_index": pa.array(frames["task_index"]),
+        "observation.state": vector(frames["observation.state"]),
+        "observation.effort": vector(frames["observation.effort"]),
+        "action": vector(frames["action"]),
+        "is_human_intervention": pa.array(frames["is_human_intervention"]),
+        "next.done": pa.array(done),
+    }), path)
+
+
+def _decode_images(frames: dict[str, np.ndarray], column: str) -> list[np.ndarray] | None:
+    """JPEG 바이트를 RGB 배열로. 디코딩할 수 없으면 None."""
+    pil = _optional("PIL.Image")
+    if pil is None:
+        return None
+    data = frames[f"observation.images.{column}.data"]
+    offsets = frames[f"observation.images.{column}.offsets"]
+    try:
+        return [
+            np.asarray(pil.open(io.BytesIO(data[a:b].tobytes())).convert("RGB"))
+            for a, b in zip(offsets[:-1], offsets[1:])
+        ]
+    except Exception:
+        return None
+
+
+def _write_video(path: Path, images: list[np.ndarray]) -> str:
+    """MP4 를 쓰고 코덱 이름을 돌려준다. 모든 코덱이 실패하면 PNG 프레임 디렉터리를 남긴다."""
+    imageio = _optional("imageio.v2")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for codec, params, pixel_format in MP4_CODECS:
+        try:
+            with imageio.get_writer(path, fps=FPS, codec=codec, ffmpeg_params=params, pixelformat=pixel_format,
+                                    quality=None, macro_block_size=1, ffmpeg_log_level="error") as writer:
+                for image in images:
+                    writer.append_data(image)
+            return codec
+        except Exception:
+            path.unlink(missing_ok=True)
+    folder = path.with_suffix("")
+    folder.mkdir(parents=True, exist_ok=True)
+    pil = _optional("PIL.Image")
+    for index, image in enumerate(images):
+        pil.fromarray(image).save(folder / f"frame_{index:06d}.png")
+    return "png"
+
+
+def _export_lerobot(out: Path, index: int, frames: dict[str, np.ndarray]) -> dict:
+    """설치된 라이브러리에 맞춰 Parquet/MP4 를 추가로 쓴다. 실패해도 npz 승격은 유지한다."""
+    result: dict = {}
+    chunk = index // CHUNK_SIZE
+    if _optional("pyarrow") is not None:
+        _write_parquet(out / PARQUET_PATH.format(episode_chunk=chunk, episode_index=index), frames)
+        result["parquet"] = True
+    if _optional("imageio.v2") is not None:
+        videos = {}
+        for key, column in VIDEO_KEYS.items():
+            images = _decode_images(frames, column)
+            if images is None:
+                videos[key] = None  # 디코딩 불가 이미지: npz 에 원본 바이트만 남는다
+                continue
+            path = out / VIDEO_PATH.format(episode_chunk=chunk, video_key=key, episode_index=index)
+            videos[key] = {"codec": _write_video(path, images), "shape": list(images[0].shape)}
+        result["videos"] = videos
+    return result
+
+
 def convert(mcap_path: str | Path, out_dir: str | Path, *, allow_unsuccessful: bool = False) -> dict:
     """MCAP 을 분할·검사해 통과한 에피소드만 데이터셋으로 승격한다. 요약 dict 를 돌려준다."""
     out = Path(out_dir)
@@ -425,6 +524,9 @@ def convert(mcap_path: str | Path, out_dir: str | Path, *, allow_unsuccessful: b
     tasks: dict[str, int] = {}
     features: dict = {}
     total_frames = 0
+    has_parquet = False
+    total_videos = 0
+    video_shapes: dict[str, list[int]] = {}
 
     for episode, report in zip(episodes, reports):
         start, end = episode.start, episode.end or {}
@@ -451,6 +553,15 @@ def convert(mcap_path: str | Path, out_dir: str | Path, *, allow_unsuccessful: b
         chunk = out / "data" / f"chunk-{index // CHUNK_SIZE:03d}"
         chunk.mkdir(parents=True, exist_ok=True)
         np.savez(chunk / f"episode_{index:06d}.npz", **frames)
+        exported = _export_lerobot(out, index, frames)
+        if exported.get("parquet"):
+            has_parquet = True
+        for key, video in (exported.get("videos") or {}).items():
+            if video:
+                video_shapes[key] = video["shape"]
+                total_videos += video["codec"] != "png"
+            else:
+                warnings.append(f"episode {index}: {key} 이미지를 디코딩할 수 없어 영상 생략")
 
         meta = {
             "episode_index": index,
@@ -486,6 +597,16 @@ def convert(mcap_path: str | Path, out_dir: str | Path, *, allow_unsuccessful: b
         "splits": {"train": f"0:{len(promoted)}"},
         "features": features,
     }
+    if has_parquet:
+        info["storage_format"] = "parquet+mp4+npz" if video_shapes else "parquet+npz"
+        info["npz_path"], info["data_path"] = info["data_path"], PARQUET_PATH
+    if video_shapes:
+        info["video_path"] = VIDEO_PATH
+        info["total_videos"] = total_videos
+        info["features"] = {**features, **{
+            key: {"dtype": "video", "shape": shape, "names": ["height", "width", "channel"], "fps": FPS}
+            for key, shape in video_shapes.items()
+        }}
     (out / "meta" / "info.json").write_text(
         json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8"
     )

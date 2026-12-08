@@ -1,6 +1,6 @@
-# PRJ-ROS2: 피지컬 AI 기반 병렬 스마트 물류 테스트베드 기획서 (v2.2)
+# PRJ-ROS2: 피지컬 AI 기반 병렬 스마트 물류 테스트베드 기획서 (v2.3)
 
-> **문서 이력**: v1.0 초안 → v2.0 3개 봇 교차 검토 반영 → v2.1 3D 웹 관제 사이트·자체 실패/엣지 케이스 검증·Obsidian 진행/오전 6시 데일리 회고·크리티컬 Hard Stop 요구사항 추가 → **v2.2 0단계 Gate 0 물리 기하(트레이 `+0.08m`, 픽업 `±50°~55°`/공칭 `±52.5°`, `SAFE_POSE`)·ISO 13850(`Reset ≠ Restart`, Fail-Closed 부팅)·학습 평면(`ArmActionTarget`, `success==True` 승격, ID:90 드리프트 임계값)·`ADR-005` 단계적 완료 조건 보정 반영**
+> **문서 이력**: v1.0 초안 → v2.0 3개 봇 교차 검토 반영 → v2.1 3D 웹 관제 사이트·자체 실패/엣지 케이스 검증·Obsidian 진행/오전 6시 데일리 회고·크리티컬 Hard Stop 요구사항 추가 → v2.2 0단계 Gate 0 물리 기하(트레이 `+0.08m`, 픽업 `±50°~55°`/공칭 `±52.5°`, `SAFE_POSE`)·ISO 13850(`Reset ≠ Restart`, Fail-Closed 부팅)·학습 평면(`ArmActionTarget`, `success==True` 승격, ID:90 드리프트 임계값)·`ADR-005` 단계적 완료 조건 보정 반영 → **v2.3 3단계 Gate 0 `ADR-006` 시뮬레이션 우선 완주(MuJoCo DR + `clean_sim`↔`degraded_real_sim` Sim-to-Sim 3단계 전이 + 비동기 ACT `K=10` 핫스왑/100Hz 안전 보간 + 3D 웹 관제 v3 30초 데모) 정합화 반영**
 >
 > **프로젝트 목표**: ROS 2 기반 다중 자율주행 물류 로봇(AMR), 고정형 로봇팔(OMX), 컨베이어, **실시간 3D 웹 관제 시스템(FMS)**이 유기적으로 동작하는 스마트 물류 테스트베드를 바닥부터 구축하고, **관제 평면·안전 평면·피지컬 AI 학습 데이터 평면을 분리해 자체 실패/엣지 케이스 및 Sim-to-Real까지 검증**하는 취업용 실전 포트폴리오.
 
@@ -186,7 +186,7 @@ OMX는 4-DOF(Base Yaw, Shoulder/Elbow/Wrist Pitch)로 **손목 수평 회전(Wri
 | **0단계 (스키마·기구학·안전 불변식 동결 & `ADR-005` 빌드 게이트)** | OS/ROS 2 단일안(`ADR-005`: WSL2 Ubuntu 22.04 + Humble + Gazebo Harmonic) 확정, `prj_ros2_interfaces` IDL·Python 미러, 트레이 `+0.08m` + 부채꼴 `±50°~55°`(공칭 `±52.5°`) 2슬롯 4-DOF IK·무충돌 기하 검증, Fail-Closed 부팅 및 ISO 13850(`Reset ≠ Restart`) 인터록, 로컬 IPC 브리지, 20Hz MCAP→LeRobot(`ArmActionTarget`) 스키마·Sanity Check 구축 | **① 0단계 코어 동결**: `prj_ros2_interfaces` IDL·Python 미러 동결, 4-DOF IK + Waffle 2대 동시 도킹 무충돌 검증(`omx_kinematics` OBB/SAT 실측 최악 도킹 오차 하 `+8.74 ~ +16.3 cm`, 공칭 `+10.9 ~ +18.4 cm` 여유) 통과, Fail-Closed ISO 13850 안전 인터록 검증, 로컬 IPC 지연 벤치마크, 20Hz MCAP→LeRobot 스키마·Sanity Check(`END & success==True` 승격) 통과, 물품·카메라(ID:90 드리프트 차단 임계값) 규격 확정<br>**② ROS 2 / 실기 하드웨어 빌드 게이트 (`ADR-005`)**: WSL2 ROS 2 Humble + Gazebo Harmonic 시스템 설치 **사용자 승인 직후** `colcon build` 컴파일 및 실기 OMX `joint_states.effort`·단상 파지 실측 수행 *(0~2단계 Python FMS·3D 웹 관제·18종[`M1~M6` + `E1~E12`] 장애/엣지 검증 자율 개발은 블로킹 없이 선행)* |
 | **1단계 (MVP 단일 루프 + 데이터 개통)** | Gazebo `tb3_1` + `omx_pick`(IK) + `omx_pack`(Rule) + `fms_core` + 컨베이어 래치 인터록 + 로컬 20Hz MCAP→LeRobot 변환기 | 단일 주문 E2E 10회 연속 성공, MCAP→LeRobot 변환 및 Sanity Check(스큐 ≤25ms, 드롭 ≤1%) 100% 통과 |
 | **2단계 (멀티플릿 + 무충돌 WHCA\* + ArUco)** | `tb3_1~3` 3대 + 부채꼴 픽업 2슬롯/단일 패킹+대기 셀 + WHCA\*/셀 Lock(`FollowPath`) + ArUco 2구간 도킹 + `WAIT_CLEAR` 3중 인터록 + 장애·엣지 18종 주입 검증 | 연속 주문 20회 E2E 성공률 ≥90%, 충돌·데드락 0건, 아래 필수 장애 6종(`M1~M6`) 및 자체 엣지 12종(`E1~E12`) 총 18종 전부 통과 |
-| **3단계 (패킹 AI & Sim-to-Real 실기)** | MuJoCo DR 사전학습 + 실기 텔레옵 30~50회 파인튜닝 + `omx_pack` ACT 플러그인 핫스왑 + DAgger-lite + 정량 KPI 측정 및 30초 데모 촬영 | 비정형 오차 구간 ACT 파지 성공률 ≥85% (30회 시행), Rule 대비 유의미한 우위 및 20Hz 추론 안정성 증명 |
+| **3단계 (패킹 AI & Sim-to-Sim / Sim-to-Real 전이 — `ADR-006`)** | 로컬 격리 `.venv` 기반 MuJoCo 접촉 물리 DR 사전학습 + **Sim-to-Sim(`clean_sim` ↔ 마찰·조명·카메라 보정 오차·관절 백래시 열화 `degraded_real_sim` 가상 실기) 3단계 전이** + DAgger-lite HIL 개입 + 로컬 TCP/IPC 비동기 `omx_pack` ACT 핫스왑(`K=10` Action Chunking + Temporal Ensembling @ 20Hz) + 저수준 100Hz 안전 보간 래퍼(`≤2.5 rad/s`, 한계·작업영역·ISO 13850 E-Stop/Hold 차단) + **3D 웹 관제 v3**(실시간 ACT 텔레메트리·청크 궤적·KPI 비교 오버레이) 및 **30초 포트폴리오 데모** *(1월 이후 실기 하드웨어 게이트에서 실기 텔레옵 30~50회 파인튜닝 확장)* | **① `ADR-006` 시뮬레이션 공식 완주 게이트**: 비정형 오차(`±1cm`, `±3cm`, `±4cm`, `±15°`) 구간별 각 `≥30회` 시행 비전 보정 Rule(IK) vs ACT 공정 비교에서 **비정형 구간 ACT 파지 성공률 `≥85%`** 및 Rule 대비 유의미한 우위 달성, Sim-to-Sim 3단계 전이 비교(열화 포함) `docs/experiments/KPI_LOG.md` 기록, 비동기 추론 지연 **`≤35ms` @ 20Hz**, 100Hz 안전 보간 위반 **`0건`**, 3D 웹 관제 v3 **30초 데모** 완성<br>**② 실기 Sim-to-Real 확장 게이트 (`ADR-005`/`ADR-006`, 1월 이후)**: WSL2 ROS 2 Humble + Gazebo Harmonic 및 실기 OMX/Waffle 연결 후 실기 30~50회 파인튜닝 검증 |
 
 ### 6.2 1차 범위 명시적 제외 (중도 하차 방지)
 1. 1축 리니어 레일 및 고정 OMX 1대 기반 1열 3슬롯 물리 커버 (→ 부채꼴 2슬롯 + 단일 패킹 슬롯 + 대기 셀로 대체)
@@ -194,9 +194,11 @@ OMX는 4-DOF(Base Yaw, Shoulder/Elbow/Wrist Pitch)로 **손목 수평 회전(Wri
 3. Gazebo–MuJoCo 실시간 양방향 동기화(Co-Sim) 및 비정형 다품종 범용 멀티태스크 VLA
 
 ### 6.3 면접 대비 정량 KPI 합격선 & 장애 주입 체크리스트
-- **정량 KPI (각 조건 최소 20~30회 시행 기준)**:
-  1. **비정형 파지 비교 (공정 비교)**: 트레이 내 물체 오차(`±1cm`, `±3cm`, `±4cm`, `±15°`) 구간별 **비전 보정 Rule(IK) vs AI(ACT)** 성공률 비교 (목표: 비정형 오차 구간 ACT ≥ 85%)
-  2. **Sim-to-Real 전이 비교**: **실기 단독(Scratch) 50회** vs **MuJoCo Zero-shot** vs **MuJoCo DR 사전학습 + 실기 파인튜닝(30~50회)** 단계별 성공률 곡선 및 추론 지연(≤ 35ms @ 20Hz)
+- **정량 KPI (각 조건 최소 20~30회 시행 기준; 3단계 비정형 파지 비교는 구간별 `≥ 30회` 시행)**:
+  1. **비정형 파지 비교 (공정 비교, `ADR-006` 구간별 `≥ 30회`)**: 트레이 내 물체 오차(`±1cm`, `±3cm`, `±4cm`, `±15°`) 구간별 각 **`≥ 30회` 시행** 기준 **비전 보정 Rule(IK) vs AI(ACT: 로컬 TCP/IPC 비동기 `K=10` Action Chunking + Temporal Ensembling @ 20Hz, 저수준 100Hz 안전 보간 래퍼 경유 — 관절 한계·속도 `≤2.5 rad/s`·작업영역·ISO 13850 E-Stop/Hold 즉시 차단, 안전 위반 `0건`)** 성공률 공정 비교 (목표: **비정형 오차 구간 ACT `≥ 85%`** 달성, `docs/experiments/KPI_LOG.md` 정량 기록, **3D 웹 관제 사이트 v3** 실시간 ACT 텔레메트리·청크 궤적·KPI 비교 오버레이 및 **30초 포트폴리오 데모** 검증)
+  2. **Sim-to-Sim (`ADR-006` 시뮬레이션 우선 완주) & Sim-to-Real (1월 이후 하드웨어 게이트) 전이 비교**:
+     - **`ADR-006` Sim-to-Sim 3단계 전이 공식 기준 (`clean_sim` ↔ 마찰·조명·카메라 보정 오차·관절 백래시 열화 `degraded_real_sim` 가상 실기)**: **① 가상 실기(`degraded_real_sim`) 단독 Scratch(40~50회)** vs **② `clean_sim` Zero-shot(도메인 열화 폭 솔직 기록)** vs **③ MuJoCo 접촉 물리 DR 사전학습 + 타깃(`degraded_real_sim`) 파인튜닝(30~50회) + DAgger-lite HIL 개입** 단계별 성공률 곡선, 비동기 추론 지연(**`≤ 35ms` @ 20Hz**) 및 `docs/experiments/KPI_LOG.md` 기록
+     - **실기 Sim-to-Real 확장 기준 (1월 이후 실기 연결 시)**: **실기 단독(Scratch) 50회** vs **MuJoCo Zero-shot** vs **MuJoCo DR 사전학습 + 실기 텔레옵 파인튜닝(30~50회)** 단계별 성공률 곡선 및 20Hz 추론 안정성 실측 비교
   3. **FMS 무중단 안정성**: 연속 주문 20~30건 테스트 E2E 성공률 ≥ 90%, 분당 처리량(Orders/min), 충돌 0건, 데드락(30초 이상 정체 기준) 0건, ArUco 도킹 오차 ≤ ±1.5cm, 장애 복구 시간(MTTR) 기록
 - **필수 장애 주입(Fault Injection) 검증 6종 (`M1~M6`)**:
   - `M1` (①): 물리/소프트웨어 E-Stop 발동 및 `ResetEStop` 후에도 `resume_required=True` 유지(명시적 `ResumeOperation` 전 자동 재개 차단) 확인

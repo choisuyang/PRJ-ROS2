@@ -59,3 +59,30 @@ th, #arm-rows td:last-child { white-space: nowrap; }
 .fault-btn.pending { border-style: dashed; opacity: 0.65; }
 #fault-summary { font-size: 11px; color: var(--muted); }
 .chip { display: inline-block; margin: 0 3px 3px 0; padding: 1px 7px; border-radius: 99px; background: #7c2d12; color: #fed7aa; }
+
+/* 3단계 v3: Physical AI 패널 · 30초 데모 */
+.hero { background: linear-gradient(90deg, #0e7490, #7c3aed); border-color: #67e8f9; font-weight: 800; }
+#demo-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 6px 14px; background: #0f2540; border-bottom: 1px solid #22d3ee; }
+#demo-banner[data-phase="HIL_AND_SAFETY_GUARD"] { background: #4a1942; border-color: #f59e0b; }
+#demo-banner[data-phase="COMPLETED"] { background: #0f3324; border-color: #22c55e; }
+#demo-progress { width: 220px; height: 10px; accent-color: #22d3ee; }
+#act-panel p { margin: 4px 0; font-size: 11px; overflow-wrap: anywhere; }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.seg button[aria-pressed="true"] { background: #155e75; border-color: #67e8f9; font-weight: 700; }
+.seg button.pending { border-style: dashed; border-color: #fbbf24; }
+.row { display: flex; gap: 4px; }
+.row button { flex: 1; font-size: 11px; }
+#btn-hil[aria-pressed="true"] { background: #86198f; border-color: #fbbf24; }
+.gauge { height: 8px; background: #1b2845; border-radius: 99px; overflow: hidden; }
+.gauge b { display: block; height: 100%; width: 0; background: #22d3ee; }
+.gauge b.over { background: #ef4444; }
+.chunk { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; margin-bottom: 6px; }
+.chunk i { height: 8px; border-radius: 2px; background: #1b2845; }
+.chunk i.on { background: #22d3ee; }
+#act-safety.alert { color: #fca5a5; font-weight: 700; }
+.bars { list-style: none; margin: 0; padding: 0; font-size: 11px; }
+.bars li { display: grid; grid-template-columns: 118px 1fr 44px; align-items: center; gap: 6px; padding: 2px 0; }
+.bars i { height: 9px; background: #1b2845; border-radius: 3px; overflow: hidden; }
+.bars b { display: block; height: 100%; width: 0; background: #64748b; }
+.bars b.final { background: #22d3ee; }
+.bars em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }

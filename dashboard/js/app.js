@@ -908,6 +908,22 @@
     });
     if (!wsOff) client.connect();
 
+    // 3단계 v3: ACT 패널 명령은 LIVE 면 게이트웨이로, 프리뷰면 모의 상태로 보낸다.
+    const actPreview = PRJ.act.createPreview(armMotion);
+    let actView = null;
+    const actPanel = PRJ.act.createActPanel({
+      log,
+      isPreview: () => mode === "preview",
+      send: (type, body) => {
+        if (mode !== "preview") return !!client.send(type, body);
+        actPreview.command(type, body, performance.now());
+        return true;
+      },
+      onDemoStart: () => {
+        if (mode === "preview") for (const color of COLORS) sim.createOrder(color, "ACT");
+      },
+    });
+
     // LIVE 에서 이미 활성인 장애를 다시 누르면 해제한다. 주입 장애가 남아 있으면 Reset 이 거부된다.
     const faultEntries = () => telemetry.active_faults.concat(safety ? safety.active_faults : []);
     const activeFaults = () => faultCodes(mode === "preview" ? telemetry.active_faults : faultEntries());
@@ -1044,6 +1060,7 @@
         ];
       }));
       renderLearning(telemetry.learning_state);
+      actPanel.render(actView);
     }
 
     function list(host, entries) {
@@ -1099,7 +1116,8 @@
       const frozen = mode === "lost" || telemetry.conveyor.state === "ESTOP" || telemetry.conveyor.state === "FAULT"
         || !!(safety && (safety.estop_latched || safety.resume_required));
       arms = armTracker.resolve(telemetry, frameDt, frozen);
-      return Object.assign({}, telemetry, { arms, cargo, parcel });
+      actView = mode === "preview" ? actPreview.telemetry(performance.now(), arms.omx_pack) : telemetry.act_telemetry || null;
+      return Object.assign({}, telemetry, { arms, cargo, parcel, act: actView });
     }
 
     let last = performance.now();

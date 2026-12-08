@@ -1,4 +1,30 @@
-# 3D 물류 관제 대시보드 (2단계 v2)
+# 3D 물류 관제 대시보드 (3단계 v3)
+
+## 3단계 v3: Physical AI (ACT) 와 30초 데모
+
+ACT 추론 서버(격리 `.venv`, PyTorch)를 먼저 띄우고, 게이트웨이에 `--act-server` 로 연결한다.
+
+```powershell
+# 터미널 1: PyTorch ACT 추론 서버 (127.0.0.1:18765)
+.\.venv\Scripts\python.exe -m ai_pipeline.act_inference_server
+# 터미널 2: FMS 게이트웨이
+$env:PYTHONPATH = "ros2_ws/src"; python -m fms_core.ws_gateway --multifleet --act-server 127.0.0.1:18765
+```
+
+`http://127.0.0.1:8080/` 에서 헤더의 **▶ 30초 포트폴리오 데모** 를 누르면 3대 배차 → ACT 비정형 패킹 →
+HIL·안전 가드 순서로 30초 동안 진행하고, 상단 배너에 단계와 진행률을 표시한다.
+
+- **Physical AI 패널**: `RULE`/`TELEOP(HIL)`/`ACT` 전환(팔이 바쁘면 점선 = 전환 대기), 도메인 선택,
+  HIL 원격 개입 토글, 추론 지연/35ms 게이지, 청크 진행, Temporal Ensembling, 100Hz 안전 클램프·위반,
+  트레이 비정형 오차, Sim-to-Sim 성공률 막대.
+- **3D 화면**: ACT/TELEOP 모드에서 앞으로 실행할 청크의 TCP 점열을 하늘색 궤적으로, HIL 개입 중에는
+  `omx_pack` 주위에 주황·자홍 링을 그린다.
+- 성공률 막대는 서버 `kpi_comparison` 을 우선하고, 없으면 `js/kpi_data.js`
+  (`python -m ai_pipeline.eval_kpi_benchmark` 가 생성, 직접 고치지 않는다)를 쓴다. 수치는 모두 MuJoCo 가상 실기 측정이다.
+- ACT 서버가 없으면 패널에 `ACT 서버 미연결` 로 표시하고 지연값은 비운다. 오프라인 프리뷰의 ACT 화면은 모의이며
+  신경망을 쓰지 않는다.
+- `act_telemetry` 가 없는 서버에서도 나머지 화면은 그대로 동작한다.
+
 
 ## 실행
 
@@ -40,7 +66,7 @@ python -m fms_core.ws_gateway --multifleet --http-port 9090 --ws-port 9765 --aut
   `예약 tb3_N` 배지, `WAIT_CLEAR` 로봇은 머리 위 경고.
 - **KPI 스코어보드**: `fleet_kpis` 의 완료/실패, 처리량, 연속 배차, OBB 충돌·최소 간격, 데드락, 최대 도킹 오차, MTTR.
   서버가 주지 않은 값은 `-` 로 두며, 충돌·데드락·도킹 허용치를 넘으면 카드가 붉어진다.
-- **발주**: 색상(자동/지정)과 패킹 모드(`RULE` 기본, `ACT` 는 3단계용)를 골라 `주문 추가` 또는
+- **발주**: 색상(자동/지정)과 패킹 모드(`RULE` 기본, `ACT` 는 Physical AI)를 골라 `주문 추가` 또는
   `연속 발주 (×5 멀티플릿)`.
 - **장애 제어판**: 활성 장애는 서버 `active_faults` 에 맞춰 강조·배지 표시하고, 다시 누르면 해제한다. 서버 반영
   전(최대 1.5초)에는 같은 버튼의 중복 전송을 막는다. `conveyor:timeout` 은 M4 로 표시한다.
@@ -66,6 +92,8 @@ Three.js 는 `cdn.jsdelivr.net` 의 `three@0.160.0` 을 쓴다. 인터넷이 없
 | `js/telemetry_ws.js` | `docs/INTERFACES.md` §5 (schema_version 1.1) 메시지 스키마·검증·재접속 |
 | `js/fault_panel.js` | FaultCode 18종 버튼 (필수 M1~M6, 자체 엣지 E1~E12) |
 | `js/live_model.js` | 팔 상태 정규화·폴백, 컨베이어 박스 보간, 장애 문구 |
+| `js/act_panel.js` | Physical AI 패널, 30초 데모 배너, 프리뷰 모의 `act_telemetry` |
+| `js/kpi_data.js` | 벤치마크가 생성하는 KPI 값 |
 | `js/warehouse3d.js` | 동결 치수(`GEOMETRY`)·정준 좌표(`CELLS`), Three.js 렌더러, 2.5D 폴백 |
 | `js/app.js` | 프리뷰 시뮬레이션, HUD, 라이브 반영 |
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import heapq
-from typing import Iterable, Optional
+from typing import Any, Iterable, Optional
 
 from .grid_graph import (
     ADJACENCY,
@@ -28,8 +28,13 @@ class PlanRequest:
     robot_id: str
     start_cell: str
     goal_cell: str
-    priority: int  # Lower integer = higher priority (0: EVICT/UNDOCK, 1: AGING, 2: IN_TRANSIT, 3: ASSIGNED, 4: CHARGE)
+    priority: int | tuple[Any, ...]  # Lower = higher priority; accepts int tier or strict total-order tuple (tier, order_seq, robot_id)
     allow_goal_bay: bool = True
+
+    def sort_key(self) -> tuple[Any, ...]:
+        if isinstance(self.priority, tuple):
+            return self.priority
+        return (int(self.priority), self.robot_id)
 
 
 class WHCAPlanner:
@@ -196,7 +201,7 @@ class WHCAPlanner:
                 for t in range(self.window_steps + 1):
                     vertex_res[(cell, t)] = rid
 
-        ordered = sorted(requests, key=lambda r: (r.priority, r.robot_id))
+        ordered = sorted(requests, key=lambda r: r.sort_key())
         # Seed every robot's t=0 current position so higher-priority robots cannot jump onto a robot at t=0
         for req in ordered:
             vertex_res[(req.start_cell, 0)] = req.robot_id

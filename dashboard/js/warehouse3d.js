@@ -417,6 +417,46 @@
         },
       };
     }
+    // ---------------------------------------------------------------- 3단계: Action Chunk 고스트 궤적 + HIL 링
+    const GHOST_MAX = 16;
+    const ghostGeometry = new THREE.BufferGeometry();
+    ghostGeometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(GHOST_MAX * 3), 3));
+    const ghostLine = new THREE.Line(ghostGeometry, new THREE.LineBasicMaterial({ color: "#22d3ee", transparent: true, opacity: 0.95 }));
+    ghostLine.frustumCulled = false;
+    ghostLine.visible = false;
+    scene.add(ghostLine);
+    const ghostDots = Array.from({ length: GHOST_MAX }, (_, i) => {
+      const dot = mesh(new THREE.SphereGeometry(0.011, 10, 8), new THREE.MeshBasicMaterial({ color: "#67e8f9", transparent: true, opacity: 1 - (i / GHOST_MAX) * 0.7 }), scene);
+      dot.visible = false;
+      return dot;
+    });
+    const hilRings = [["#f59e0b", 0.16, 0.19], ["#d946ef", 0.21, 0.23]].map(([color, inner, outer]) => {
+      const ring = mesh(new THREE.RingGeometry(inner, outer, 40), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }), scene,
+        v(LAYOUT.arms.omx_pack.x, LAYOUT.arms.omx_pack.y, PEDESTAL + 0.012));
+      ring.rotation.x = -Math.PI / 2;
+      ring.visible = false;
+      return ring;
+    });
+    function drawAct(act, clockSec) {
+      const points = chunkPoints(act);
+      const attribute = ghostGeometry.getAttribute("position");
+      ghostDots.forEach((dot, i) => {
+        dot.visible = i < points.length;
+        if (!dot.visible) return;
+        dot.position.copy(v(points[i][0], points[i][1], points[i][2]));
+        attribute.setXYZ(i, dot.position.x, dot.position.y, dot.position.z);
+      });
+      ghostGeometry.setDrawRange(0, Math.min(points.length, GHOST_MAX));
+      attribute.needsUpdate = true;
+      ghostLine.visible = points.length > 1;
+      const hil = !!(act && act.hil_intervention_active);
+      hilRings.forEach((ring, i) => {
+        ring.visible = hil;
+        const s = 1 + 0.08 * Math.sin(clockSec * 8 + i * 2);
+        ring.scale.set(s, s, 1);
+      });
+    }
+
     const reservationViews = {};
     for (const id of PRJ.live.RESERVABLE) {
       const node = LAYOUT.bays[id] || LAYOUT.cells[id];
@@ -518,6 +558,7 @@
       canvas,
       armPose: (name) => smoothArm.get(name),
       overlayState,
+      actVisual: () => ({ points: ghostDots.filter((d) => d.visible).length, line: ghostLine.visible, hil: hilRings[0].visible }),
       conveyorVisual: () => ({
         beltOffset: beltTexture.offset.x, tint: "#" + belt.material.color.getHexString(),
         entryLed: "#" + leds[0].material.color.getHexString(), exitLed: "#" + leds[1].material.color.getHexString(),
@@ -585,6 +626,7 @@
           points[0] = { x: pose.x, y: pose.y };
         }
         drawOverlay(model, clock);
+        drawAct(world.act, clock);
         placeCamera();
         renderer.render(scene, camera);
       },
@@ -593,6 +635,24 @@
         canvas.remove();
       },
     };
+  }
+
+  /** ACT 모드의 미래 청크 TCP 점열 [map x, map y, 높이]. 서버 좌표가 없으면 관절 청크를 FK 로 바꾼다. */
+  function chunkPoints(act) {
+    if (!act || !(act.skill_mode === "ACT" || act.skill_mode === "TELEOP")) return [];
+    const finite = (p) => Array.isArray(p) && p.length >= 3 && p.slice(0, 3).every(Number.isFinite);
+    if (Array.isArray(act.active_chunk_tcp_xyz) && act.active_chunk_tcp_xyz.filter(finite).length > 1) {
+      return act.active_chunk_tcp_xyz.filter(finite).slice(0, 16);
+    }
+    const spec = LAYOUT.arms.omx_pack;
+    return (Array.isArray(act.active_chunk_preview) ? act.active_chunk_preview : [])
+      .filter((q) => Array.isArray(q) && q.length >= 4 && q.slice(0, 4).every(Number.isFinite))
+      .slice(0, 16)
+      .map((q) => {
+        const [d, h] = armChain(q)[4];
+        const yaw = spec.mountYaw + q[0];
+        return [spec.x + d * Math.cos(yaw), spec.y + d * Math.sin(yaw), h];
+      });
   }
 
   // ------------------------------------------------------------------ Canvas 2.5D 폴백
@@ -606,6 +666,7 @@
     let visual = null;
     let drawn = { paths: {}, beams: {}, reservations: {}, waitClear: [] };
     let tilt = 0.7;
+    let actDrawn = { points: 0, line: false, hil: false };
     let project = null;
 
     function poly(points, fill, stroke) {
@@ -639,6 +700,7 @@
       canvas,
       armPose: (name) => smoothArm.get(name),
       overlayState: () => drawn,
+      actVisual: () => actDrawn,
       conveyorVisual: () => visual,
       setView(name) { tilt = name === "top" ? 0 : 0.7; },
       update(world, dt) {
@@ -751,6 +813,11 @@
           }
           text("/" + name, spec.x, spec.y, 0.6);
         }
+        const ghost = chunkPoints(world.act);
+        ghost.forEach((p) => dot(p[0], p[1], p[2], 3, "#22d3ee"));
+        const hil = !!(world.act && world.act.hil_intervention_active);
+        if (hil) poly(rect(LAYOUT.arms.omx_pack.x, LAYOUT.arms.omx_pack.y, 0.36, 0.36, PEDESTAL), null, "#f59e0b");
+        actDrawn = { points: ghost.length, line: ghost.length > 1, hil };
       },
       dispose() { canvas.remove(); },
     };

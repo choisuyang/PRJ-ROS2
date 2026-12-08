@@ -1,0 +1,53 @@
+{
+  "status": "PASS",
+  "hotswap_and_hil": {
+    "passed": true,
+    "deferred_hotswap_verified": true,
+    "hil_frames_masked": 12,
+    "degraded_rule_failed_as_expected": true,
+    "degraded_act_completed": true,
+    "safety_violations": 0
+  },
+  "safety_100hz_and_async_ipc": {
+    "passed": true,
+    "safety_clamp_count": 16,
+    "safety_violations": 0,
+    "estop_0ms_freeze_ok": true,
+    "ipc_connected": true,
+    "ipc_backend": "pytorch_act_cvae_transformer",
+    "step_20hz_overhead_p95_ms": 1.036,
+    "ipc_infer_p95_ms": 13.868,
+    "timeout_failsafe_safe_pose_ok": true
+  },
+  "demo_30s_and_mcap": {
+    "passed": true,
+    "demo_30s_final": {
+      "active": false,
+      "phase": "COMPLETED",
+      "elapsed_sec": 30.0,
+      "duration_sec": 30.0,
+      "headline": "30s Showcase Complete: 2 Completed, 2 MCAP Promoted, 0 Collisions, 0 Safety Violations"
+    },
+    "phases_seen": [
+      "MULTI_FLEET_WHCA",
+      "ACT_20HZ_UNSTRUCTURED_PACK",
+      "HIL_AND_SAFETY_GUARD",
+      "PORTFOLIO_SUMMARY",
+      "COMPLETED"
+    ],
+    "orders_completed": 2,
+    "obb_collisions": 0,
+    "deadlocks_30s": 0,
+    "illegal_transitions": 0,
+    "safety_violations": 0,
+    "hil_frames_masked": 15,
+    "act_chunk_tcp_seen": true,
+    "mcap_act_source_frames": 129,
+    "mcap_hil_source_frames": 15,
+    "mcap_sanity_passed": 2,
+    "mcap_total_episodes": 2,
+    "mcap_promoted": 2,
+    "mcap_rejected": 0,
+    "split_warnings": []
+  }
+}
