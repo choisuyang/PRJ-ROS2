@@ -1,0 +1,135 @@
+{
+  "status": "PASS",
+  "fleet_e2e": {
+    "status": "PASS",
+    "num_orders": 20,
+    "completed_orders": 20,
+    "failed_orders": 0,
+    "e2e_success_rate": 1.0,
+    "sim_time_sec": 322.05,
+    "orders_per_min": 3.726,
+    "active_robots": 3,
+    "robots_used": [
+      "tb3_1",
+      "tb3_2",
+      "tb3_3"
+    ],
+    "chain_dispatches": 17,
+    "wait_pack_ticks": 3398,
+    "pick_double_buffer_ticks": 159,
+    "obb_collisions": 0,
+    "min_inter_robot_clearance_m": 0.13788,
+    "deadlocks_30s": 0,
+    "illegal_transitions": 0,
+    "max_dock_euclidean_m": 0.01417,
+    "max_dock_lateral_err_m": 0.0044,
+    "max_dock_yaw_deg": 2.531,
+    "max_yaw_delta_per_tick_rad": 0.1,
+    "yaw_continuous_pass": true,
+    "mcap_sanity": {
+      "total_episodes": 20,
+      "sanity_passed": 20,
+      "promoted": 20,
+      "rejected": 0,
+      "total_frames": 1410,
+      "max_skew_ms": 0.0001,
+      "max_drop_rate": 0.0,
+      "split_warnings": []
+    }
+  },
+  "fault_matrix_18": {
+    "status": "PASS",
+    "passed": 18,
+    "total": 18,
+    "cases": {
+      "M1_ESTOP_TRIGGER": {
+        "passed": true,
+        "mttr_sec": 0.05,
+        "illegal_transitions": 0
+      },
+      "M2_HEARTBEAT_TIMEOUT": {
+        "passed": true,
+        "mttr_sec": 0.9,
+        "illegal_transitions": 0
+      },
+      "M3_ARUCO_OCCLUSION": {
+        "passed": true,
+        "mttr_sec": 14.95,
+        "illegal_transitions": 0
+      },
+      "M4_CONVEYOR_JAM": {
+        "passed": true,
+        "mttr_sec": 6.05,
+        "illegal_transitions": 0
+      },
+      "M5_PACK_CONSECUTIVE_FAIL": {
+        "passed": true,
+        "mttr_sec": 1.3,
+        "illegal_transitions": 0
+      },
+      "M6_WAIT_CLEAR_OCCUPIED": {
+        "passed": true,
+        "mttr_sec": 3.0,
+        "illegal_transitions": 0
+      },
+      "E1_BAY_CONTENTION": {
+        "passed": true,
+        "mttr_sec": 0.0,
+        "obb_collisions": 0
+      },
+      "E2_TRANSIT_CARGO_DROP": {
+        "passed": true,
+        "mttr_sec": 29.0,
+        "illegal_transitions": 0
+      },
+      "E3_PICK_EMPTY_TRAY": {
+        "passed": true,
+        "mttr_sec": 1.3,
+        "illegal_transitions": 0
+      },
+      "E4_FMS_RESTART_RESYNC": {
+        "passed": true,
+        "mttr_sec": 0.9,
+        "illegal_transitions": 0
+      },
+      "E5_LOW_SOC_CHAIN_BLOCK": {
+        "passed": true,
+        "mttr_sec": 0.0,
+        "chain_dispatches": 0
+      },
+      "E6_CONVEYOR_ENTRY_FLICKER": {
+        "passed": true,
+        "mttr_sec": 0.0
+      },
+      "E7_WAIT_CLEAR_AGING_DEADLOCK": {
+        "passed": true,
+        "mttr_sec": 15.25,
+        "illegal_transitions": 0
+      },
+      "E8_CAMERA_POSE_DRIFT": {
+        "passed": true,
+        "mttr_sec": 1.0
+      },
+      "E9_HIL_INTERVENTION_MASK": {
+        "passed": true,
+        "mttr_sec": 0.0,
+        "intervention_frames": 8
+      },
+      "E10_ARUCO_BLIND_LOW_LIGHT": {
+        "passed": true,
+        "mttr_sec": 7.35,
+        "max_dock_euclidean_m": 0.01081
+      },
+      "E11_WIFI_JITTER_DELAY": {
+        "passed": true,
+        "mttr_sec": 0.0,
+        "plane_isolation_ok": true
+      },
+      "E12_ADJACENT_BAY_ARM_MOTION": {
+        "passed": true,
+        "mttr_sec": 0.0,
+        "workspace_lock_held": true
+      }
+    }
+  }
+}

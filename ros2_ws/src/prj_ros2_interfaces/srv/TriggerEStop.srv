@@ -1,0 +1,6 @@
+# TriggerEStop.srv — Safety Plane (/safety/trigger_estop, 1st-class SW E-Stop event)
+string operator_id
+string reason
+---
+bool accepted
+string message

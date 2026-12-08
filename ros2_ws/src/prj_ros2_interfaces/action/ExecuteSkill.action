@@ -1,0 +1,26 @@
+# ExecuteSkill.action — Physical AI Plane (/omx_pick/execute_skill, /omx_pack/execute_skill)
+uint8 MODE_RULE=0
+uint8 MODE_TELEOP=1
+uint8 MODE_ACT=2
+
+# Goal
+string order_id
+string episode_id
+string robot_id
+string bay_id
+uint8 attempt
+string skill_name
+uint8 mode
+string task_prompt
+float32 timeout_sec
+---
+# Result
+bool success
+uint16 error_code
+float32 duration_sec
+string message
+---
+# Feedback
+string phase
+uint32 step_count
+bool is_human_intervention
