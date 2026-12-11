@@ -40,10 +40,15 @@ $env:PYTHONPATH = "ros2_ws/src"; python -m fms_core.ws_gateway --multifleet   # 
 
 | 옵션 | 기본값 | 의미 |
 |---|---|---|
+| `--host` | `127.0.0.1` | HTTP/WebSocket 바인드 주소 (인증 기능이 없으므로 기본 루프백 유지 권장) |
 | `--http-port` | `8080` | 대시보드 정적 서버 포트. `0` 이면 빈 포트를 골라 시작 로그에 출력 |
 | `--ws-port` | `8765` | WebSocket 포트. **바꾸면 페이지는 자동으로 따라가지 않으므로** `?ws=` 를 붙인다 |
-| `--multifleet` | 꺼짐 | `tb3_1~3` 3대 운용. 없으면 1대만 움직인다 |
 | `--auto-orders` | 꺼짐 | 대기 주문이 2건 아래로 내려가면 자동 발주 (데모용) |
+| `--multifleet` | 꺼짐 | `tb3_1~3` 3대 WHCA\* 멀티플릿 운용. 없으면 1대만 움직인다 |
+| `--pack-mode` | `RULE` | 초기 `omx_pack` 스킬 모드 (`RULE`, `TELEOP`, `ACT`) |
+| `--sim-domain` | `clean_sim` | 초기 패킹 시뮬레이션 도메인 (`clean_sim`, `degraded_real_sim`) |
+| `--packing-eval-mode` | `fms_scenario` | 패킹 성패 평가 소스 (`fms_scenario`, `mujoco_physics`, `auto`) |
+| `--act-server` | 없음 (`None`) | 로컬 TCP ACT 추론 서버 주소 `HOST:PORT` (예: `127.0.0.1:18765`) |
 | `--allow-null-origin` | 꺼짐 | `Origin: null`·`file://` WebSocket 허용 (로컬 `file://` 시험 때만) |
 
 ```powershell

@@ -1,7 +1,7 @@
 {
   "status": "PASS",
-  "generated_at": "2026-12-08T19:20:54+09:00",
-  "git_commit": "f3cf075",
+  "generated_at": "2026-12-08T19:53:36+09:00",
+  "git_commit": "58777a1",
   "packing_eval_source": "fms_scenario",
   "result_source": "fms_scenario",
   "hotswap_and_hil": {
@@ -19,8 +19,8 @@
     "estop_0ms_freeze_ok": true,
     "ipc_connected": true,
     "ipc_backend": "pytorch_act_cvae_transformer",
-    "step_20hz_overhead_p95_ms": 0.824,
-    "ipc_infer_p95_ms": 13.494,
+    "step_20hz_overhead_p95_ms": 0.899,
+    "ipc_infer_p95_ms": 13.13,
     "timeout_failsafe_safe_pose_ok": true
   },
   "demo_30s_and_mcap": {
@@ -84,13 +84,13 @@
           "delay_ms": 45.0
         }
       ],
-      "observed_max_infer_latency_ms": 81.702,
+      "observed_max_infer_latency_ms": 81.52,
       "client_timeout_count": 0,
       "control_loop_blocking_events": 0,
       "heartbeat_blocking_events": 0,
-      "step_call_max_ms": 12.265,
-      "tick_work_max_ms": 12.56,
-      "heartbeat_max_gap_ms": 65.865,
+      "step_call_max_ms": 0.384,
+      "tick_work_max_ms": 0.769,
+      "heartbeat_max_gap_ms": 63.234,
       "failsafe_ticks": 0,
       "first_failsafe_step": null,
       "fallback_ticks_without_failsafe": 0,
@@ -112,14 +112,14 @@
           "delay_ms": 1000.0
         }
       ],
-      "observed_max_infer_latency_ms": 34.162,
+      "observed_max_infer_latency_ms": 41.087,
       "client_timeout_count": 9,
       "control_loop_blocking_events": 0,
       "heartbeat_blocking_events": 0,
-      "step_call_max_ms": 1.56,
-      "tick_work_max_ms": 2.915,
-      "heartbeat_max_gap_ms": 63.79,
-      "failsafe_ticks": 15,
+      "step_call_max_ms": 0.369,
+      "tick_work_max_ms": 0.83,
+      "heartbeat_max_gap_ms": 63.353,
+      "failsafe_ticks": 14,
       "first_failsafe_step": 35,
       "fallback_ticks_without_failsafe": 0,
       "failsafe_targets_all_safe_pose": true,
@@ -139,13 +139,13 @@
           "kind": "disconnect"
         }
       ],
-      "observed_max_infer_latency_ms": 17.292,
+      "observed_max_infer_latency_ms": 17.261,
       "client_timeout_count": 39,
       "control_loop_blocking_events": 0,
       "heartbeat_blocking_events": 0,
-      "step_call_max_ms": 1.052,
-      "tick_work_max_ms": 3.103,
-      "heartbeat_max_gap_ms": 63.194,
+      "step_call_max_ms": 2.073,
+      "tick_work_max_ms": 2.291,
+      "heartbeat_max_gap_ms": 62.827,
       "failsafe_ticks": 75,
       "first_failsafe_step": 35,
       "fallback_ticks_without_failsafe": 0,

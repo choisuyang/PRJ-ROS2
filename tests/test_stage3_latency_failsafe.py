@@ -39,6 +39,7 @@ HAS_SIM = all(importlib.util.find_spec(m) is not None for m in ("mujoco", "torch
 class SpikeScenarioCase(unittest.TestCase):
     """시나리오마다 한 번 실행하고 여러 테스트가 결과를 나눠 본다."""
 
+    scenario = ""
     schedule: dict = {}
     strict = True
     result: dict = {}
@@ -47,7 +48,9 @@ class SpikeScenarioCase(unittest.TestCase):
     def setUpClass(cls):
         if cls is SpikeScenarioCase:
             raise unittest.SkipTest("기반 클래스")
-        cls.result = harness.run_spike_scenario(cls.schedule, strict_ipc_only=cls.strict, name=cls.__name__)
+        # 벽시계 측정이라 테스트 스위트의 다른 스레드와 GIL 을 나누지 않도록 새 인터프리터에서 돌린다.
+        cls.result = harness.run_spike_scenario_isolated(cls.scenario, strict_ipc_only=cls.strict)
+        cls.schedule = harness.SCHEDULES[cls.scenario]
         cls.rows = cls.result["rows"]
 
     # ① 블로킹 0건
@@ -81,7 +84,7 @@ class SpikeScenarioCase(unittest.TestCase):
 class Spike35To80msTest(SpikeScenarioCase):
     """35~80ms 단발 스파이크: 예산(35ms)은 넘지만 100ms 타임아웃 안 → 잔여 청크로 계속 간다."""
 
-    schedule = harness.SPIKE_35_80MS_SCHEDULE
+    scenario = "spike_35_80ms"
 
     def test_spikes_were_really_injected_and_observed(self):
         delays = [i["delay_ms"] for i in self.result["injected"]]
@@ -103,7 +106,7 @@ class Spike35To80msTest(SpikeScenarioCase):
 class TimeoutOver100msTest(SpikeScenarioCase):
     """1초 정지(>100ms): 타임아웃 뒤 잔여 청크를 다 쓰면 fail-safe, 서버가 돌아오면 ACT 로 복귀."""
 
-    schedule = harness.TIMEOUT_STALL_SCHEDULE
+    scenario = "timeout_gt_100ms"
     stall_step = 26
 
     def test_timeout_is_detected_at_100ms(self):
@@ -142,7 +145,7 @@ class TimeoutOver100msTest(SpikeScenarioCase):
 class DisconnectTest(SpikeScenarioCase):
     """연결 단절(서버 소멸): 잔여 청크 소진 후 끝까지 fail-safe, SAFE_POSE 로 감속 복귀해 유지."""
 
-    schedule = harness.DISCONNECT_SCHEDULE
+    scenario = "disconnect"
 
     def test_failsafe_latches_and_arm_returns_to_safe_pose(self):
         r = self.result
@@ -164,7 +167,7 @@ class DisconnectTest(SpikeScenarioCase):
 class DisconnectNonStrictFmsDefaultTest(SpikeScenarioCase):
     """FMS 기본(strict 아님): 단절 시 내장 폴백 청크로 넘어가되 fail-safe 표시와 policy_version 은 같다."""
 
-    schedule = harness.DISCONNECT_SCHEDULE
+    scenario = "disconnect"
     strict = False
 
     def test_failsafe_flag_and_fallback_version_are_reported(self):
